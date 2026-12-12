@@ -1,0 +1,12 @@
+**
+!go.mod
+!VERSION
+!*.go
+!static/
+!static/**
+static/**/.*
+static/**/*.key
+static/**/*.pem
+static/**/*.env
+static/**/*.bak
+static/**/*.map

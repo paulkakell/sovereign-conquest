@@ -2,6 +2,8 @@
 
 Document 00.03.00, revised December 11, 2026. Application release **01.09.00**.
 
+The [public roadmap](https://sovereignconquest.org/roadmap/) summarizes the milestones here. The [independent website](PUBLIC_SITE.md) has its own `site-v01.00.00` release. Keep public descriptions, links and release labels in sync when publishing site updates.
+
 ## Version and scope
 
 This revision reconciles the original plan with [PR #49](https://github.com/paulkakell/sovereign-conquest/pull/49)

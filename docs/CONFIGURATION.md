@@ -2,6 +2,8 @@
 
 This guide describes the configuration contract for version 01.09.00.
 
+For the independent public website, use [website configuration and host routing](PUBLIC_SITE.md). The settings below apply to the game portal. Reserve the apex hostname for the public website and keep the API under the portal hostname.
+
 Web files must remain beneath `WEB_ROOT`. Version 01.06.11 rejects escaping or
 absolute symlinks, including indexes and SPA fallback pages. Safe relative links
 continue to work. See [web file security and examples](WEB_FILE_SECURITY.md).

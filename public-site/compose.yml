@@ -1,0 +1,22 @@
+# Independent website stack. The image includes a native /healthz probe.
+name: sovereign-conquest-site
+
+services:
+  site:
+    image: "${SITE_IMAGE:-ghcr.io/paulkakell/sovereign-conquest:site-01.00.00}"
+    user: "10001:10001"
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:${SITE_PORT:-3001}:8080"
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
