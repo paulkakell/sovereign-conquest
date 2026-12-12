@@ -177,6 +177,33 @@ class InventoryTests(unittest.TestCase):
                     self.check()
 
 
+class DatabaseInventoryTests(unittest.TestCase):
+    def check(self, omit=None, corrupt=None, mode=0o644, **override):
+        config = {"Entrypoint": ["bash", "/opt/sc-db/entrypoint.sh"], "Cmd": ["postgres"],
+                  "Healthcheck": {"Test": ["CMD", "bash", "/opt/sc-db/check.sh"]}, **override}
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as archive:
+            for name in ("entrypoint.sh", "check.sh", "reconcile.sh"):
+                if name == omit:
+                    continue
+                src = pathlib.Path(__file__).resolve().parents[1] / "docker/db" / name
+                content = b"stale" if name == corrupt else src.read_bytes()
+                info = tarfile.TarInfo("opt/sc-db/" + name)
+                info.size, info.mode = len(content), mode
+                archive.addfile(info, io.BytesIO(content))
+        buf.seek(0)
+        with tarfile.open(fileobj=buf) as archive:
+            return security.check_database_inventory(config, archive)
+
+    def test_database_requires_release_scripts_and_native_defaults(self):
+        self.assertEqual(len(self.check()["scripts"]), 3)
+        for bad in ({"omit": "entrypoint.sh"}, {"omit": "check.sh"}, {"omit": "reconcile.sh"},
+                    {"corrupt": "reconcile.sh"}, {"mode": 0o666}, {"Entrypoint": []},
+                    {"Healthcheck": {}}, {"Cmd": ["other"]}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.check(**bad)
+
+
 class SavedConfigTests(unittest.TestCase):
     config = b'{"architecture":"amd64","os":"linux"}\n'
     digest = hashlib.sha256(config).hexdigest()
@@ -221,6 +248,18 @@ class VulnerabilityTests(unittest.TestCase):
         return {"SchemaVersion": 2, "ArtifactType": "container_image", "ArtifactName": "test:latest",
                 "Results": [{"Type": "gobinary", "Target": "app/sovereign-api", "Vulnerabilities": vulnerabilities}]}
 
+    def test_database_requires_os_scan_with_the_same_rejection_policy(self):
+        report = self.report([])
+        with self.assertRaises(ValueError):
+            security.check_vulnerabilities(report, database=True)
+        report["Results"][0]["Type"] = "alpine"
+        self.assertEqual(security.check_vulnerabilities(report, database=True)["status"], "passed")
+        with self.assertRaises(ValueError):
+            security.check_vulnerabilities(report)
+        report["Results"][0]["Vulnerabilities"] = [{"VulnerabilityID": "test", "Severity": "HIGH"}]
+        with self.assertRaises(ValueError):
+            security.check_vulnerabilities(report, database=True)
+
     def test_clean_go_scan_passes(self):
         self.assertEqual(security.check_vulnerabilities(self.report([]))["status"], "passed")
 
@@ -258,13 +297,12 @@ class PublicationWorkflowTests(unittest.TestCase):
 
     def run_publication(self, local_id=None, remote_id=None, registry_digest=None, classic=False,
                         media_type=oci_manifest, changed_tag=None, missing_config=False,
-                        existing=None, event="push", probe_error=None):
+                        existing=None, event="push", probe_error=None, kind="combined"):
         repo = pathlib.Path(__file__).resolve().parents[1]
         workflow = (repo / ".github/workflows/publish-ghcr.yml").read_text()
-        step = workflow.split("      - name: Push validated release image\n", 1)[1]
-        step = step.split("\n      - name:", 1)[0]
-        block = step.split("        run: |\n", 1)[1]
-        shell = "\n".join(line[10:] for line in block.splitlines())
+        prefix = "db-" if kind == "database" else ""
+        script = repo / "scripts/publish-image.sh"
+        self.assertIn(f"run: bash scripts/publish-image.sh {kind}", workflow)
         validated_id = self.config_digest if classic else self.manifest_id
         manifest = json.dumps({"schemaVersion": 2, "mediaType": media_type,
                                "config": {"digest": remote_id or self.config_digest},
@@ -277,7 +315,7 @@ class PublicationWorkflowTests(unittest.TestCase):
             inventory = {"image_id": validated_id}
             if not missing_config:
                 inventory["config_digest"] = self.config_digest
-            (evidence / "combined-inventory.json").write_text(json.dumps(inventory))
+            (evidence / f"{kind}-inventory.json").write_text(json.dumps(inventory))
             (root / "docker-calls").touch()
             docker = root / "docker"
             docker.write_text("""#!/usr/bin/env python3
@@ -293,7 +331,7 @@ elif args[:3] == ["buildx", "imagetools", "inspect"]:
     if args[-1] == "--raw":
         sys.stdout.write(os.environ["MOCK_MANIFEST"])
     else:
-        if args[3] in {os.environ["IMAGE"] + ":" + t for t in ("01.06.06", "sha-abc123")}:
+        if args[3] in {os.environ["IMAGE"] + ":" + t for t in ("01.06.06", "sha-abc123", "db-01.06.06", "db-sha-abc123")}:
             tag = args[3].split(":")[-1]
             created = [json.loads(line) for line in open(os.environ["MOCK_DOCKER_LOG"])]
             if not any("create" in a and args[3] in a for a in created):
@@ -329,10 +367,10 @@ elif args[:3] != ["buildx", "imagetools", "create"]:
                 "MOCK_CHANGED_TAG": changed_tag or "",
                 "MOCK_REGISTRY_DIGEST": registry_digest or expected_digest,
             })
-            process = subprocess.run(["bash", "-c", shell], cwd=root, env=env, text=True, capture_output=True)
+            process = subprocess.run(["bash", str(script), kind], cwd=root, env=env, text=True, capture_output=True)
             calls = [json.loads(line) for line in (root / "docker-calls").read_text().splitlines()]
             outputs = (root / "github-output").read_text() if (root / "github-output").exists() else ""
-            published = (evidence / "published-digest.txt").read_text() if (evidence / "published-digest.txt").exists() else ""
+            published = (evidence / f"{prefix}published-digest.txt").read_text() if (evidence / f"{prefix}published-digest.txt").exists() else ""
             return process, calls, outputs, published
 
     def test_push_reference_output_is_ignored_and_registry_digest_is_published(self):
@@ -352,6 +390,21 @@ elif args[:3] != ["buildx", "imagetools", "create"]:
                         "buildx", "imagetools", "create", "--prefer-index=false", "--tag", image + ":" + tag, ref])
                     self.assertEqual(calls[raw_index + offset + 1][:4], [
                         "buildx", "imagetools", "inspect", image + ":" + tag])
+
+    def test_db_release_aliases_use_only_the_database_namespace(self):
+        image = "ghcr.io/example/sovereign-conquest:"
+        process, calls, outputs, published = self.run_publication(kind="database")
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual([c[-1] for c in calls if c[0] == "push"], [image + "db-sha-abc123-1234-2"])
+        self.assertEqual([c[-2] for c in calls if "create" in c],
+                         [image + tag for tag in ("db-sha-abc123", "db-01.06.06", "db-main")])
+        self.assertEqual(outputs, "digest=" + published.split("@")[1])
+        process, calls, _, _ = self.run_publication(kind="database", event="schedule")
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual([c[-2] for c in calls if "create" in c], [image + "db-main"])
+        process, calls, _, _ = self.run_publication(kind="database", existing={"db-01.06.06": self.manifest_id})
+        self.assertNotEqual(process.returncode, 0)
+        self.assertFalse(any("create" in c for c in calls))
 
     def test_immutable_aliases_survive_refresh_and_rebuild(self):
         old = "sha256:" + "d" * 64

@@ -70,7 +70,7 @@ def run(page):
         if path == "/api/change_password":
             change_required = False
         data = {
-            "/api/version": {"version": "01.09.00"},
+            "/api/version": {"version": (ROOT.parents[1] / "VERSION").read_text().strip()},
             "/api/help": {"help": ["SCAN", "MOVE"]},
             "/api/state": {**STATE, "state": {**PILOT, "must_change_password": change_required}},
             "/api/change_password": {"ok": True, "token": "renewed"},

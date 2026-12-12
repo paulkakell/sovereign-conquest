@@ -52,6 +52,7 @@ jobs:
             echo "version=$version"
             echo "image=$image"
             echo "short_sha=$short_sha"
+            echo "db_candidate=$image:db-sha-$short_sha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
             echo "candidate=$image:sha-$short_sha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           } >> "$GITHUB_OUTPUT"
 
@@ -62,12 +63,34 @@ jobs:
         run: |
           python3 scripts/go_builder.py
           bash -n scripts/release-smoke.sh
+          bash -n scripts/publish-image.sh
           python3 -m unittest discover -s scripts -p 'test_container_security.py' -v
 
       - name: Validate Compose settings before publishing candidates
         run: python3 -m unittest discover -s scripts -p 'test_compose_config.py' -v
 
+      - name: Build database release candidate
+        uses: docker/build-push-action@v6
+        with:
+          context: ./docker/db
+          file: ./docker/db/Dockerfile
+          load: true
+          push: false
+          pull: true
+          provenance: false
+          platforms: linux/amd64
+          tags: ${{ steps.release.outputs.db_candidate }}
+          labels: |
+            org.opencontainers.image.title=Sovereign Conquest PostgreSQL
+            org.opencontainers.image.version=${{ steps.release.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=ghcr-db-release
+          cache-to: type=gha,mode=max,scope=ghcr-db-release
+
       - name: Validate database recovery before publishing candidates
+        env:
+          SC_DB_IMAGE: ${{ steps.release.outputs.db_candidate }}
         run: |
           shellcheck docker/db/*.sh
           python3 -m unittest discover -s scripts -p 'test_db_recovery.py' -v
@@ -113,8 +136,23 @@ jobs:
           CANDIDATE_IMAGE: ${{ steps.release.outputs.candidate }}
         run: |
           mkdir -p container-security
+          python3 scripts/container-security-check.py database-inventory "${{ steps.release.outputs.db_candidate }}" > container-security/database-inventory.json
           python3 scripts/container-security-check.py inventory "$CANDIDATE_IMAGE" > container-security/combined-inventory.json
           python3 scripts/container-security-check.py inventory sovereign-conquest-api:release-validation > container-security/api-inventory.json
+
+      - name: Scan database release candidate
+        uses: aquasecurity/trivy-action@v0.36.0
+        env:
+          TRIVY_IGNOREFILE: /dev/null
+        with:
+          image-ref: ${{ steps.release.outputs.db_candidate }}
+          scanners: vuln
+          format: json
+          output: container-security/database-trivy.json
+          exit-code: '0'
+          ignore-unfixed: false
+          vuln-type: os,library
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
 
       - name: Scan combined release candidate
         uses: aquasecurity/trivy-action@v0.36.0
@@ -146,6 +184,8 @@ jobs:
 
       - name: Export SBOMs and enforce container vulnerability policy
         run: |
+          trivy convert --format cyclonedx --output container-security/database-sbom.cdx.json container-security/database-trivy.json
+          python3 scripts/container-security-check.py database-vulnerabilities container-security/database-trivy.json
           trivy convert --format cyclonedx --output container-security/combined-sbom.cdx.json container-security/combined-trivy.json
           trivy convert --format cyclonedx --output container-security/api-sbom.cdx.json container-security/api-trivy.json
           python3 scripts/container-security-check.py vulnerabilities container-security/combined-trivy.json
@@ -154,6 +194,7 @@ jobs:
       - name: Smoke-test both release candidates
         shell: bash
         env:
+          SC_DB_IMAGE: ${{ steps.release.outputs.db_candidate }}
           SC_IMAGE: ${{ steps.release.outputs.candidate }}
           SC_EXPECTED_VERSION: ${{ steps.release.outputs.version }}
           SC_HOST_PORT: '18083'
@@ -180,6 +221,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Push validated database image
+        id: push_db
+        shell: bash
+        env:
+          IMAGE: ${{ steps.release.outputs.image }}
+          VERSION: ${{ steps.release.outputs.version }}
+          SHORT_SHA: ${{ steps.release.outputs.short_sha }}
+        run: bash scripts/publish-image.sh database
+
       - name: Push validated release image
         id: push
         shell: bash
@@ -187,69 +237,15 @@ jobs:
           IMAGE: ${{ steps.release.outputs.image }}
           VERSION: ${{ steps.release.outputs.version }}
           SHORT_SHA: ${{ steps.release.outputs.short_sha }}
-        run: |
-          set -euo pipefail
-          candidate="$IMAGE:sha-$SHORT_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          validated_id="$(jq -er '.image_id' container-security/combined-inventory.json)"
-          config_digest="$(jq -er '.config_digest' container-security/combined-inventory.json)"
-          [[ "$config_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-          [[ "$(docker image inspect --format '{{.Id}}' "$candidate")" == "$validated_id" ]]
-          docker push "$candidate"
-          docker buildx imagetools inspect "$candidate" --format '{{json .Manifest}}' > container-security/published-descriptor.json
-          digest="$(jq -er '.digest' container-security/published-descriptor.json)"
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-          docker buildx imagetools inspect "$IMAGE@$digest" --raw > container-security/published-manifest.json
-          printf '%s  container-security/published-manifest.json\n' "${digest#sha256:}" | sha256sum --check -
-          if ! jq --exit-status --arg expected "$config_digest" '
-            .schemaVersion == 2 and (.layers | type == "array" and length > 0) and
-            (.mediaType == "application/vnd.oci.image.manifest.v1+json" or
-             .mediaType == "application/vnd.docker.distribution.manifest.v2+json") and
-            .config.digest == $expected' container-security/published-manifest.json >/dev/null; then
-            printf 'Registry manifest does not match the validated image configuration.\n' >&2
-            exit 1
-          fi
-          # Promote the verified single-platform manifest without wrapping it in an index.
-          # Only an explicit registry not-found result permits creating a new
-          # immutable alias. Network errors and malformed replies stop promotion.
-          existing_digest() {
-            local ref="$IMAGE:$1" result
-            if result="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' 2>&1)"; then
-              jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$result"
-            elif [[ "$result" != "ERROR: $ref: not found" ]]; then
-              printf 'Could not verify existing registry reference %s.\n' "$ref" >&2
-              return 1
-            fi
-          }
+        run: bash scripts/publish-image.sh combined
 
-          tags=(main)
-          if [[ "$GITHUB_EVENT_NAME" != schedule ]]; then
-            numbered="$(existing_digest "$VERSION")"
-            source="$(existing_digest "sha-$SHORT_SHA")"
-            if [[ -n "$numbered" ]]; then
-              if [[ "$numbered" != "$source" ]]; then
-                printf 'Numeric version is already reserved by a different source.\n' >&2
-                exit 1
-              fi
-              printf 'Retaining release image %s at %s.\n' "$VERSION" "$numbered"
-            elif [[ -n "$source" && "$source" != "$digest" ]]; then
-              printf 'Source tag conflict. Refusing to move an immutable alias.\n' >&2
-              exit 1
-            elif [[ -n "$source" ]]; then
-              tags=("$VERSION" main)
-            else
-              tags=("sha-$SHORT_SHA" "$VERSION" main)
-            fi
-          fi
-          for tag in "${tags[@]}"; do
-            docker buildx imagetools create --prefer-index=false --tag "$IMAGE:$tag" "$IMAGE@$digest"
-            alias_digest="$(docker buildx imagetools inspect "$IMAGE:$tag" --format '{{json .Manifest}}' | jq -er '.digest')"
-            if [[ "$alias_digest" != "$digest" ]]; then
-              printf 'Published tag %s does not match the verified manifest.\n' "$tag" >&2
-              exit 1
-            fi
-          done
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          printf '%s@%s\n' "$IMAGE" "$digest" > container-security/published-digest.txt
+      - name: Attest validated database provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ steps.release.outputs.image }}
+          subject-digest: ${{ steps.push_db.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
 
       - name: Attest validated image provenance
         uses: actions/attest-build-provenance@v4

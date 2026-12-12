@@ -1,24 +1,16 @@
-# Deployment configuration 01.09.00. Use as a standalone Compose file.
-# The database scripts also work with the published 01.06.06 API image.
+# Deployment configuration 01.09.01. Use as a standalone Compose file.
 name: conquest
 services:
   db:
-    image: postgres:16-alpine
+    image: "${SC_DB_IMAGE:-ghcr.io/paulkakell/sovereign-conquest:db-01.09.01}"
+    pull_policy: "${SC_PULL_POLICY:-always}"
     restart: unless-stopped
-    entrypoint: ["bash", "/opt/sc-db/entrypoint.sh"]
-    command: ["postgres"]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
     volumes:
       - /dockershare/containers/conquest/db:/var/lib/postgresql/data
-      - type: bind
-        source: /dockershare/containers/conquest/config/db
-        target: /opt/sc-db
-        read_only: true
-        bind:
-          create_host_path: false
     expose:
       - "5432"
     healthcheck:
@@ -31,7 +23,7 @@ services:
       - net_internal
 
   api:
-    image: "${SC_IMAGE:-ghcr.io/paulkakell/sovereign-conquest:01.09.00}"
+    image: "${SC_IMAGE:-ghcr.io/paulkakell/sovereign-conquest:01.09.01}"
     pull_policy: "${SC_PULL_POLICY:-always}"
     restart: unless-stopped
     init: true

@@ -13,7 +13,7 @@ updates:
       - go
 
   - package-ecosystem: docker
-    directories: ["/", "/server"]
+    directories: ["/", "/server", "/docker/db"]
     groups:
       go-builders:
         patterns: ["golang"]

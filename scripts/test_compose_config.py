@@ -83,12 +83,20 @@ class ComposeConfigurationTests(unittest.TestCase):
                         self.assertIn(key, result.stderr)
 
     def test_release_defaults_match_version_and_completed_example(self):
-        image = "ghcr.io/paulkakell/sovereign-conquest:" + (ROOT / "VERSION").read_text().strip()
+        version = (ROOT / "VERSION").read_text().strip()
+        image = "ghcr.io/paulkakell/sovereign-conquest:" + version
+        db_image = "ghcr.io/paulkakell/sovereign-conquest:db-" + version
         self.assertEqual(EXAMPLE["SC_IMAGE"], image)
+        self.assertEqual(EXAMPLE["SC_DB_IMAGE"], db_image)
         for profile in PROFILES:
             with self.subTest(profile=profile):
-                default = self.render(profile, REQUIRED)["services"]["api"]
-                completed = self.render(profile, {**EXAMPLE, **REQUIRED})["services"]["api"]
+                services = self.render(profile, REQUIRED)["services"]
+                configured = self.render(profile, {**EXAMPLE, **REQUIRED})["services"]
+                self.assertEqual(services["db"]["image"], db_image)
+                self.assertEqual(configured["db"]["image"], db_image)
+                self.assertEqual(services["db"]["pull_policy"], "always")
+                default = services["api"]
+                completed = configured["api"]
                 self.assertEqual(default["image"], image)
                 self.assertEqual(completed["image"], image)
                 self.assertEqual(default["environment"], completed["environment"])
@@ -116,10 +124,14 @@ class ComposeConfigurationTests(unittest.TestCase):
 
     def test_image_pull_policy_and_port_overrides(self):
         overrides = {"SC_IMAGE": "example.invalid/conquest@sha256:" + "a" * 64,
+                     "SC_DB_IMAGE": "example.invalid/conquest@sha256:" + "b" * 64,
                      "SC_PULL_POLICY": "never", "WEB_PORT": "5000", "API_PORT": "5080"}
         for profile in PROFILES:
             with self.subTest(profile=profile):
-                api = self.render(profile, {**REQUIRED, **overrides})["services"]["api"]
+                services = self.render(profile, {**REQUIRED, **overrides})["services"]
+                self.assertEqual(services["db"]["image"], overrides["SC_DB_IMAGE"])
+                self.assertEqual(services["db"]["pull_policy"], "never")
+                api = services["api"]
                 self.assertEqual(api["image"], overrides["SC_IMAGE"])
                 self.assertEqual(api["pull_policy"], "never")
                 expected = {"5000", "5080"} if profile == PROFILES[0] else {"5000"}
@@ -180,11 +192,11 @@ class ComposeConfigurationTests(unittest.TestCase):
                 model = self.render(profile, REQUIRED)
                 db, api = model["services"]["db"], model["services"]["api"]
                 self.assertEqual(set(model["services"]), {"db", "api"})
-                self.assertEqual(db["image"], "postgres:16-alpine")
+                self.assertEqual(db["image"], EXAMPLE["SC_DB_IMAGE"])
                 self.assertFalse(db.get("ports"))
                 self.assertEqual(db["expose"], ["5432"])
-                self.assertEqual(db["entrypoint"], ["bash", "/opt/sc-db/entrypoint.sh"])
-                self.assertEqual(db["command"], ["postgres"])
+                self.assertIsNone(db.get("entrypoint"))
+                self.assertIsNone(db.get("command"))
                 self.assertEqual(db["healthcheck"]["test"], ["CMD", "bash", "/opt/sc-db/check.sh"])
                 self.assertEqual(db["healthcheck"]["interval"], "5s")
                 self.assertEqual(db["healthcheck"]["timeout"], "3s")
@@ -198,21 +210,18 @@ class ComposeConfigurationTests(unittest.TestCase):
                 self.assertIn("/tmp:size=32m,mode=1777", api["tmpfs"])
                 for service in (db, api):
                     self.assertEqual(service["restart"], "unless-stopped")
-                mount = next(v for v in db["volumes"] if v["target"] == "/opt/sc-db")
-                self.assertTrue(mount["read_only"])
-                # Some Compose versions omit false-valued options from JSON.
-                # An explicit true must still fail this hardening check.
-                self.assertFalse(mount.get("bind", {}).get("create_host_path", False))
-                data = next(v for v in db["volumes"] if v["target"] == "/var/lib/postgresql/data")
+                # A second bind mount could mask the files baked into the image.
+                data, = db["volumes"]
+                self.assertEqual(data["target"], "/var/lib/postgresql/data")
+                self.assertFalse(db.get("configs"))
                 if profile == PROFILES[0]:
-                    self.assertEqual(mount["source"], str(ROOT / "docker/db"))
                     self.assertEqual(data["type"], "volume")
                     self.assertEqual(data["source"], "db_data")
                     self.assertEqual(set(api["networks"]), {"backend"})
                     self.assertEqual(set(db["networks"]), {"backend"})
                 else:
                     self.assertEqual(model["name"], "conquest")
-                    self.assertEqual(mount["source"], "/dockershare/containers/conquest/config/db")
+                    self.assertEqual(data["type"], "bind")
                     self.assertEqual(data["source"], "/dockershare/containers/conquest/db")
                     self.assertEqual(set(db["networks"]), {"net_internal"})
                     self.assertEqual(set(api["networks"]), {"net_internal", "net_external"})

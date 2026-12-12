@@ -1,0 +1,45 @@
+name: Finalize Release 01.09.01
+
+on:
+  workflow_run:
+    workflows: [Publish GHCR Image]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: finalize-release-01.09.01
+  cancel-in-progress: false
+
+jobs:
+  finalize:
+    if: >-
+      github.repository == 'paulkakell/sovereign-conquest' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_sha == github.sha &&
+      github.event.workflow_run.path == '.github/workflows/publish-ghcr.yml' &&
+      contains(fromJSON('["push","workflow_dispatch"]'), github.event.workflow_run.event)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout validated source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Test release safeguards
+        run: node --test scripts/*.test.cjs
+
+      - name: Publish the packaged database release
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const finalize = require('./scripts/finalize-db-image-release.cjs');
+            const version = require('node:fs').readFileSync('VERSION', 'utf8').trim();
+            if (version === finalize.VERSION) await finalize({ github, context, core });

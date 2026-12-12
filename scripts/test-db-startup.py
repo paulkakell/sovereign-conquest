@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Exercise the actual PostgreSQL 16 image and startup scripts on disposable volumes."""
+"""Test the packaged DB image on disposable volumes, including both PG16 upgrade paths."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -8,7 +9,8 @@ import unittest
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE = os.environ.get("SC_TEST_POSTGRES_IMAGE", "postgres:16-alpine")
+LEGACY_IMAGE = os.environ.get("SC_TEST_POSTGRES_IMAGE", "postgres:16-alpine")
+REPAIR = (ROOT / "docker/db/repair-password.sh").read_text()
 
 
 def docker(*args, check=True, stdin=None):
@@ -22,7 +24,15 @@ def docker(*args, check=True, stdin=None):
 class DatabaseStartupTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        docker("pull", IMAGE)
+        docker("pull", LEGACY_IMAGE)
+        cls.image = os.environ.get("SC_DB_IMAGE")
+        if cls.image:
+            # Publishers supply the exact locally built release candidate.
+            docker("image", "inspect", cls.image)
+        else:
+            cls.image = "sc-db-test:" + uuid.uuid4().hex[:12]
+            docker("build", "--pull", "--tag", cls.image, str(ROOT / "docker/db"))
+            cls.addClassCleanup(docker, "image", "rm", cls.image, check=False)
 
     def setUp(self):
         self.volume = "sc-db-test-" + uuid.uuid4().hex[:12]
@@ -36,23 +46,22 @@ class DatabaseStartupTests(unittest.TestCase):
         docker("rm", "-f", self.container, check=False)
         docker("volume", "rm", self.volume, check=False)
 
-    def start(self, *, raw=False, user=None, password=None, database=None, extra=(), ready=True):
+    def start(self, *, raw=False, legacy_bind=False, user=None, password=None,
+              database=None, extra=(), ready=True):
         docker("rm", "-f", self.container, check=False)
         self.user = self.user if user is None else user
         self.password = self.password if password is None else password
         self.database = self.database if database is None else database
-        args = ["run", "-d", "--name", self.container, "--network", "none",
+        args = ["run", "--pull=never", "-d", "--name", self.container, "--network", "none",
                 "-v", f"{self.volume}:/var/lib/postgresql/data",
-                "-v", f"{ROOT / 'docker/db'}:/opt/sc-db:ro",
                 "-e", f"POSTGRES_USER={self.user}",
                 "-e", f"POSTGRES_PASSWORD={self.password}",
                 "-e", f"POSTGRES_DB={self.database}"]
-        if not raw:
-            args += ["--entrypoint", "bash", "--health-cmd", "bash /opt/sc-db/check.sh",
-                     "--health-interval", "1s", "--health-timeout", "3s",
-                     "--health-retries", "90"]
-        args += list(extra) + [IMAGE]
-        if not raw:
+        if legacy_bind:
+            # Reproduce the 01.09.00 stock-image deployment only on the old side.
+            args += ["-v", f"{ROOT / 'docker/db'}:/opt/sc-db:ro", "--entrypoint", "bash"]
+        args += list(extra) + [LEGACY_IMAGE if raw or legacy_bind else self.image]
+        if legacy_bind:
             args += ["/opt/sc-db/entrypoint.sh", "postgres"]
         docker(*args)
         if ready:
@@ -102,6 +111,25 @@ class DatabaseStartupTests(unittest.TestCase):
         state = docker("inspect", "-f", "{{.State.Health.Status}}", self.container).stdout.strip()
         self.assertNotEqual(state, "healthy")
 
+    def test_upgrade_from_script_bind_to_packaged_image(self):
+        self.start(legacy_bind=True)
+        self.seed()
+        self.stop()
+        self.start()
+        self.assert_retained()
+        info, = json.loads(docker("inspect", self.container).stdout)
+        self.assertEqual([m["Destination"] for m in info["Mounts"]], ["/var/lib/postgresql/data"])
+        self.assertEqual(info["Config"]["Healthcheck"]["Test"], ["CMD", "bash", "/opt/sc-db/check.sh"])
+        for filename in ("entrypoint.sh", "check.sh", "reconcile.sh"):
+            packaged = docker("exec", self.container, "cat", "/opt/sc-db/" + filename).stdout
+            self.assertEqual(packaged, (ROOT / "docker/db" / filename).read_text())
+        for _ in range(30):
+            if docker("inspect", "-f", "{{.State.Health.Status}}", self.container).stdout.strip() == "healthy":
+                break
+            time.sleep(1)
+        else:
+            self.fail("Packaged image did not become healthy with only the database volume mounted")
+
     def test_fresh_then_unchanged_restart_preserves_password_hash_and_data(self):
         self.start()
         self.seed()
@@ -139,8 +167,8 @@ class DatabaseStartupTests(unittest.TestCase):
         before = self.query("SELECT rolpassword FROM pg_authid WHERE rolname=current_user").stdout
         self.password = "Live-'quoted-\\-:@/?#%-$-password"
         def repair():
-            return docker("exec", "-e", f"POSTGRES_PASSWORD={self.password}",
-                          self.container, "bash", "/opt/sc-db/repair-password.sh")
+            return docker("exec", "-i", "-e", f"POSTGRES_PASSWORD={self.password}",
+                          self.container, "bash", stdin=REPAIR)
         result = repair()
         self.assertIn('"event":"password_updated"', result.stdout)
         self.assertNotIn(self.password, result.stdout + result.stderr)
@@ -158,8 +186,8 @@ class DatabaseStartupTests(unittest.TestCase):
     def test_live_repair_requires_existing_local_administrator(self):
         self.start(raw=True)
         self.seed()
-        result = docker("exec", "-e", "POSTGRES_USER=missing_role", self.container,
-                        "bash", "/opt/sc-db/repair-password.sh", check=False)
+        result = docker("exec", "-i", "-e", "POSTGRES_USER=missing_role", self.container,
+                        "bash", stdin=REPAIR, check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('"event":"local_administrator_password_repair_failed"', result.stderr)
         self.assertNotIn(self.password, result.stdout + result.stderr)

@@ -1,4 +1,9 @@
-# Database upgrades and season resets through 01.09.00
+# Database upgrades and season resets through 01.09.01
+
+01.09.01 changes database packaging only. An installation already on
+01.09.00 has no new migration to apply. See the
+[upgrade and rollback instructions](CONFIGURATION.md#upgrading-to-010901).
+The preflight and migration details below cover earlier schemas.
 
 ## Upgrade a populated universe
 
@@ -13,8 +18,8 @@ For a local Compose database, create a custom-format backup using the database s
 ```bash
 set -eu
 umask 077
-docker compose exec -T db sh -c 'export PGHOST=127.0.0.1 PGUSER="$POSTGRES_USER" PGDATABASE="$POSTGRES_DB" PGPASSWORD="$POSTGRES_PASSWORD" && exec pg_dump --no-password -Fc' > sc-before-010900.dump
-pg_restore --dbname=service=sc_upgrade_trial --no-owner --no-acl --exit-on-error --single-transaction sc-before-010900.dump
+docker compose exec -T db sh -c 'export PGHOST=127.0.0.1 PGUSER="$POSTGRES_USER" PGDATABASE="$POSTGRES_DB" PGPASSWORD="$POSTGRES_PASSWORD" && exec pg_dump --no-password -Fc' > sc-before-010901.dump
+pg_restore --dbname=service=sc_upgrade_trial --no-owner --no-acl --exit-on-error --single-transaction sc-before-010901.dump
 ```
 
 Run the new API against the trial database on an isolated network. Do not change a live Compose project's database name for rehearsal. Restrict access to backups because they contain game messages, account records and password hashes.

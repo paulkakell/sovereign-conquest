@@ -1,4 +1,4 @@
-# Operations and API checks for 01.09.00
+# Operations and API checks for 01.09.01
 
 Use the [deployment settings](CONFIGURATION.md) for installation and the
 [player guide](PLAYER_GUIDE.md) for the browser controls. Run write checks on

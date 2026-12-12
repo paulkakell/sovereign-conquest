@@ -27,14 +27,18 @@ func releaseVersion(t *testing.T, root string) string {
 	return version
 }
 
-func TestComposeUsesCombinedGHCRImage(t *testing.T) {
+func TestComposeUsesMatchingGHCRImages(t *testing.T) {
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("runtime.Caller failed")
 	}
 	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
-	image := "ghcr.io/paulkakell/sovereign-conquest:" + releaseVersion(t, root)
+	const repo = "ghcr.io/paulkakell/sovereign-conquest:"
+	version := releaseVersion(t, root)
+	image := repo + version
+	dbImage := repo + "db-" + version
 	imageDefault := `image: "${SC_IMAGE:-` + image + `}"`
+	dbImageDefault := `image: "${SC_DB_IMAGE:-` + dbImage + `}"`
 
 	composeBytes, err := os.ReadFile(filepath.Join(root, "docker-compose.yml"))
 	if err != nil {
@@ -48,8 +52,10 @@ func TestComposeUsesCombinedGHCRImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(bind), imageDefault) {
-		t.Fatalf("docker-compose.bind.yml missing %q", imageDefault)
+	for _, required := range []string{imageDefault, dbImageDefault} {
+		if !strings.Contains(string(bind), required) {
+			t.Fatalf("docker-compose.bind.yml missing %q", required)
+		}
 	}
 
 	compose := string(composeBytes)
@@ -57,6 +63,7 @@ func TestComposeUsesCombinedGHCRImage(t *testing.T) {
 
 	for _, required := range []string{
 		imageDefault,
+		dbImageDefault,
 		`pull_policy: "${SC_PULL_POLICY:-always}"`,
 		`WEB_ROOT: "/app/web"`,
 		`127.0.0.1:${WEB_PORT:-3000}:8080`,
@@ -83,6 +90,7 @@ func TestComposeUsesCombinedGHCRImage(t *testing.T) {
 
 	for _, required := range []string{
 		"SC_IMAGE=" + image,
+		"SC_DB_IMAGE=" + dbImage,
 		"SC_PULL_POLICY=always",
 		"WEB_PORT=3000",
 		"API_PORT=8080",
