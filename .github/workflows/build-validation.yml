@@ -34,10 +34,14 @@ jobs:
       - name: Test container security policy and smoke-test syntax
         run: |
           bash -n scripts/release-smoke.sh
+          bash -n scripts/publish-image.sh
           python3 -m unittest discover -s scripts -p 'test_container_security.py' -v
 
       - name: Validate Compose settings and environment contract
         run: python3 -m unittest discover -s scripts -p 'test_compose_config.py' -v
+
+      - name: Build database image
+        run: docker build --pull --tag sovereign-conquest:db-validation ./docker/db
 
       - name: Build combined image
         run: docker build --pull --tag sovereign-conquest:validation .
@@ -51,8 +55,23 @@ jobs:
       - name: Verify both API runtime inventories
         run: |
           mkdir -p container-security
+          python3 scripts/container-security-check.py database-inventory "sovereign-conquest:db-validation" > container-security/database-inventory.json
           python3 scripts/container-security-check.py inventory sovereign-conquest:validation > container-security/combined-inventory.json
           python3 scripts/container-security-check.py inventory sovereign-conquest-api:validation > container-security/api-inventory.json
+
+      - name: Scan database image before integration
+        uses: aquasecurity/trivy-action@v0.36.0
+        env:
+          TRIVY_IGNOREFILE: /dev/null
+        with:
+          image-ref: sovereign-conquest:db-validation
+          scanners: vuln
+          format: json
+          output: container-security/database-trivy.json
+          exit-code: '0'
+          ignore-unfixed: false
+          vuln-type: os,library
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
 
       - name: Scan combined image before integration
         uses: aquasecurity/trivy-action@v0.36.0
@@ -98,6 +117,8 @@ jobs:
 
       - name: Export SBOMs and enforce container vulnerability policy
         run: |
+          trivy convert --format cyclonedx --output container-security/database-sbom.cdx.json container-security/database-trivy.json
+          python3 scripts/container-security-check.py database-vulnerabilities container-security/database-trivy.json
           trivy convert --format cyclonedx --output container-security/combined-sbom.cdx.json container-security/combined-trivy.json
           trivy convert --format cyclonedx --output container-security/api-sbom.cdx.json container-security/api-trivy.json
           python3 scripts/container-security-check.py vulnerabilities container-security/combined-trivy.json
@@ -106,6 +127,7 @@ jobs:
       - name: Run fresh-database integration tests for both API images
         shell: bash
         env:
+          SC_DB_IMAGE: sovereign-conquest:db-validation
           SC_IMAGE: sovereign-conquest:validation
           SC_HOST_PORT: '18082'
           SC_NAME_PREFIX: validation

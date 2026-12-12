@@ -1,13 +1,13 @@
 # Sovereign Conquest
 
-Sovereign Conquest is a turn-based browser game built around an authoritative Go command engine, PostgreSQL state, and a single-page web client. This source version is **v01.09.00**.
+Sovereign Conquest is a turn-based browser game built around an authoritative Go command engine, PostgreSQL state, and a single-page web client. This source version is **v01.09.01**.
 
 ## Website and game
 
 | Service | Address | Docker image on GitHub Container Registry |
 | --- | --- | --- |
 | Public website | [sovereignconquest.org](https://sovereignconquest.org/) | [sovereign-conquest-site:01.00.00](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest-site) and [anonymous mirror](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest?tag=site-01.00.00) |
-| Game portal | [portal.sovereignconquest.org](https://portal.sovereignconquest.org/) | [sovereign-conquest:01.09.00](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest?tag=01.09.00) |
+| Game portal | [portal.sovereignconquest.org](https://portal.sovereignconquest.org/) | [sovereign-conquest:01.09.01](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest?tag=01.09.01) |
 
 The [website](public-site/) serves the introduction, [public roadmap](https://sovereignconquest.org/roadmap/) and [documentation](https://sovereignconquest.org/docs/) from a separate container. It has its own version and release cycle. The site holds no player sessions or game credentials. The portal serves the game client and API.
 
@@ -20,12 +20,18 @@ curl -fsS http://127.0.0.1:3001/healthz
 
 ## Current game release
 
+**01.09.01 fixes database startup for deployments without a checkout.** The
+PostgreSQL image includes its startup and health scripts. When upgrading an
+existing stack, keep the database storage and remove any old script mount
+at `/opt/sc-db`. Follow the [Dockhand instructions](docs/DATABASE_STARTUP.md#upgrade-an-existing-dockhand-stack)
+before redeploying.
+
 New players start in a protected sector with a port and an exit. Use **Travel**
 to scan, open **Trade** for a quote and **My map** to see discovered routes.
 Share a scan with your corporation or transfer a personally owned planet
 after reviewing the recipient and cargo.
 
-**Upgrading an existing game requires a tested PostgreSQL backup.** A planet
+**Upgrading an existing game requires a tested PostgreSQL backup.** When upgrading from before 01.09.00, a planet
 with both owner fields populated becomes corporate, with its original player
 recorded as founder. New colonies belong to the individual. Stop old workers
 before migration. For rollback, restore the pre-upgrade database too.
@@ -33,7 +39,7 @@ before migration. For rollback, restore the pre-upgrade database too.
 - [Player guide](docs/PLAYER_GUIDE.md), [corporations and planet transfers](docs/CORPORATIONS.md) and [intelligence and ships](docs/INTELLIGENCE.md)
 - [Configuration and production TLS](docs/CONFIGURATION.md), [database startup](docs/DATABASE_STARTUP.md), [migrations and reset procedures](docs/MIGRATIONS.md) and [operator checks](docs/OPERATIONS.md)
 - [Command API and ledger](docs/COMMANDS.md), [User Management](docs/USER_MANAGEMENT.md), [password API](docs/API_PASSWORDS.md) and [web file security](docs/WEB_FILE_SECURITY.md)
-- [Release notes](docs/RELEASE_NOTES_01.09.00.md), [validation](docs/VALIDATION_01.09.00.md), [branch audit](docs/BRANCH_AUDIT_01.09.00.md) and [commit notes](docs/COMMIT_NOTES_01.09.00.md)
+- [01.09.01 release notes](docs/RELEASE_NOTES_01.09.01.md) and [01.09.00 feature release](docs/RELEASE_NOTES_01.09.00.md)
 
 ## Community and support
 
@@ -55,16 +61,19 @@ and the first expedition. Proposed future versions are planning targets.
 
 ## GHCR images
 
-The first command pulls the combined game client and API. The second pulls the independent website using its anonymously verified mirror. Each image has a different entry point.
+The game and its bundled PostgreSQL 16 service use two tags in the same package.
+The third image serves the independent website.
 
 ```bash
-docker pull ghcr.io/paulkakell/sovereign-conquest:01.09.00
+docker pull ghcr.io/paulkakell/sovereign-conquest:01.09.01
+docker pull ghcr.io/paulkakell/sovereign-conquest:db-01.09.01
 docker pull ghcr.io/paulkakell/sovereign-conquest:site-01.00.00
 ```
 
-`01.09.00` is the release image tag, available only after all release gates pass. Retain the previous `v01.07.01` digest and its database backup for recovery. Stop all older API processes before starting the new version. The `main` tag moves after a validated push to the default branch. For the strongest reproducibility guarantee, set `SC_IMAGE` to a verified image digest.
-
-The publication workflow scans and smoke-tests the built image, checks the published configuration against that image and promotes the registry manifest by digest. It also emits a source SHA tag and provenance attestation.
+Use the numbered tags after publication or pin verified digests with `SC_IMAGE`
+and `SC_DB_IMAGE`. Keep the previous image references and a tested database
+backup for [recovery](docs/CONFIGURATION.md#rollback). The production TLS
+overlay uses an external PostgreSQL server and needs only the game image.
 
 ## Architecture
 
@@ -102,15 +111,16 @@ small screens, and long feedback/help text wraps inside the pane.
 
 ## Existing database password failures
 
-Use the [01.06.08 recovery guide](docs/DB_RECOVERY_01.06.08.md) for the conquest
-bind mount, external network, port 5000, and a one-time password repair. Install
-the database scripts before using the new Compose profile. Do not use a database
-reset to repair credentials. Root Compose retains two distinct host port options;
-use the tailored profile when the API and web use one host port.
+The packaged startup script checks the configured login and database before
+the API starts. See [credential recovery](docs/DATABASE_STARTUP.md) before
+changing the database name, role or password. Keep the existing data volume.
 
 ## Docker Compose deployment
 
-`docker-compose.yml` pulls the combined image from GHCR. It does not build the API or web containers locally.
+For a **new** local installation, save [docker-compose.yml](docker-compose.yml)
+and [.env.example](.env.example) in the same directory. Compose pulls both
+images from GHCR. Existing installations should follow the
+[upgrade procedure](docs/CONFIGURATION.md#upgrading-to-010901) instead.
 
 ```bash
 cp .env.example .env
@@ -119,18 +129,12 @@ chmod 600 .env
 # Set ADMIN_SECRET too if you need the HTTP season-reset endpoint.
 docker compose config --quiet
 docker compose pull
-docker compose up -d --remove-orphans
+docker compose up -d --wait
 ```
 
 Use the released image tag only after publication. See the [configuration guide](docs/CONFIGURATION.md) for all settings, secret generation, proxy access, production TLS, and the bind-profile port override.
 
 Open `http://localhost:3000` on the Docker host. The same combined application is also available on `http://localhost:8080`, preserving the prior direct API port. PostgreSQL remains on the internal Compose network.
-
-Override the image without editing Compose:
-
-```bash
-SC_IMAGE=ghcr.io/paulkakell/sovereign-conquest@sha256:<digest> docker compose up -d
-```
 
 For a running installation, follow the [migration procedure](docs/MIGRATIONS.md).
 The [production overlay](docs/CONFIGURATION.md#required-production-settings) uses
@@ -144,7 +148,8 @@ The former standalone `web` service has been removed. Use `docker compose logs a
 A local source build remains available outside Compose:
 
 ```bash
-docker build -t sovereign-conquest:01.09.00 .
+docker build -t sovereign-conquest:01.09.01 .
+docker build -t sovereign-conquest:db-01.09.01 ./docker/db
 ```
 
 The combined image serves the API and web UI on port 8080. Production mode rejects weak secrets and database connections without transport verification.
@@ -290,6 +295,8 @@ go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
 cd ..
 python3 -m unittest discover -s scripts -p 'test_*.py' -v
 docker build --pull -t sovereign-conquest:validation .
+docker build --pull -t sovereign-conquest:db-validation ./docker/db
+SC_DB_IMAGE=sovereign-conquest:db-validation python3 scripts/test-db-startup.py
 docker build --pull -t sovereign-conquest-api:validation ./server
 docker build --pull -t sovereign-conquest-web:validation ./web
 ```

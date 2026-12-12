@@ -1,6 +1,6 @@
 # Sovereign Conquest Configuration
 
-This guide describes the configuration contract for version 01.09.00.
+This guide describes the configuration contract for version 01.09.01.
 
 For the independent public website, use [website configuration and host routing](PUBLIC_SITE.md). The settings below apply to the game portal. Reserve the apex hostname for the public website and keep the API under the portal hostname.
 
@@ -10,48 +10,54 @@ continue to work. See [web file security and examples](WEB_FILE_SECURITY.md).
 
 ## Deployment profiles
 
-`docker-compose.yml` is a local-development profile. It pulls the combined API and web image from GHCR and does not contain Docker build definitions. PostgreSQL remains a separate service on the internal Compose network.
+The [root profile](../docker-compose.yml) and [bind profile](../deploy/docker-compose.bind.yml)
+pull the game and PostgreSQL 16 images from GHCR. The database image includes
+its startup and health scripts. Deployments need no repository checkout or
+host script directory. Use the numbered tags after publication or pin each
+image by its own verified digest.
 
-Both profiles default to `ghcr.io/paulkakell/sovereign-conquest:01.09.00`. Use that tag only after publication gates pass. The publisher preserves numbered tags. Use a verified digest to pin the exact bytes. `main` remains an explicit opt-in moving tag.
-
-The Compose profile uses local database transport and publishes loopback-only development ports. Do not expose it directly to the public Internet.
+Both local profiles use plaintext database transport for development and
+publish loopback-only host ports. Use the [production overlay](#required-production-settings)
+with an external TLS database for production.
 
 ## Published image tags
 
-The active GHCR workflow publishes:
+| Game tag | Database tag | Purpose |
+|---|---|---|
+| `01.09.01` | `db-01.09.01` | Matching release images |
+| `main` | `db-main` | Moving images for the default branch |
+| `sha-<first-12-commit-characters>` | `db-sha-<first-12-commit-characters>` | Initial images for that release commit |
 
-| Tag | Purpose |
-|---|---|
-| `main` | Moving image for the current default branch |
-| `01.09.00` | Release image; published after successful release gates |
-| `sha-<first-12-commit-characters>` | Initial validated image for that release commit |
-| `sha-<first-12-commit-characters>-<run-id>-<attempt>` | Unique release or scheduled rebuild candidate |
+The publisher waits for CI, Build Validation and Database Startup on the
+current main commit. The API tests cover a protected spawn and a successful
+SCAN with the expected change in turns and XP. Database tests exercise
+the bundled image with fresh and existing data.
 
-The publisher waits for CI, Build Validation and Database Startup to pass on
-the exact current main commit. It scans both images, starts each against a
-fresh TLS database and checks a protected spawn and a successful SCAN with
-the expected change in turns and XP. After pushing the combined candidate it
-compares the registry manifest with the tested configuration, promotes by
-digest, verifies every alias and attests provenance. A scheduled refresh
-only advances `main`. A retry preserves the existing numeric and source
-tags. To publish different bytes under a numbered tag, increment the
-version and validate the new commit. The 01.09.00 finalizer checks all four
-workflow results and preserves the previous Git tag before creating
-`v01.09.00`. Scans include unfixed vulnerabilities and explicitly reject every CVE listed in the 01.06.06 security review, regardless of severity.
+The publisher checks each candidate against its registry manifest, promotes
+it by digest, verifies its aliases and attests provenance. Candidate tags
+append `-<run-id>-<attempt>` to the corresponding commit tag. Scheduled
+refreshes update the moving tags. Retries preserve numbered and commit tags.
+The release finalizer checks all four workflows and the previous Git tag
+before creating `v01.09.01`.
+
+Scans include unfixed findings. The [image policy](../scripts/container-security-check.py)
+rejects high and critical vulnerabilities and every CVE listed in the
+[01.06.06 security review](SECURITY_REVIEW_01.06.06.md), regardless of severity.
 
 ## Compose image settings
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `SC_IMAGE` | `ghcr.io/paulkakell/sovereign-conquest:01.09.00` | Combined API and web image |
-| `SC_PULL_POLICY` | `always` | Pull on startup; use `missing` for cached releases or `never` for an already loaded local image |
+| `SC_IMAGE` | `ghcr.io/paulkakell/sovereign-conquest:01.09.01` | Combined API and web image |
+| `SC_DB_IMAGE` | `ghcr.io/paulkakell/sovereign-conquest:db-01.09.01` | Bundled PostgreSQL 16 image |
+| `SC_PULL_POLICY` | `always` | Applies to both images. Use `missing` for cached releases or `never` for preloaded images |
 | `WEB_PORT` | `3000` | Browser-facing host port |
 | `API_PORT` | `8080` | Compatibility host port for direct API access |
 
 Keep WEB_PORT and API_PORT distinct in the root profile. The tailored
 `deploy/docker-compose.bind.yml` profile uses WEB_PORT only, defaulting to 5000,
 and keeps the supplied conquest data path and networks. Because `.env.example` explicitly sets `WEB_PORT=3000`, loading that file overrides the bind-profile fallback. Set `WEB_PORT=5000` for the conquest installation. See
-[recovery and installation](DB_RECOVERY_01.06.08.md).
+[Dockhand upgrade steps](DATABASE_STARTUP.md#upgrade-an-existing-dockhand-stack).
 
 Both root-profile host ports reach port 8080 in the same combined container. The API remains available below `/api` on either port. Use free ports in 1-65535. Both are bound to `127.0.0.1`, so another computer cannot access them directly. A proxy on the Docker host can target `http://127.0.0.1:3000`; a container proxy on the tailored profile's `containers-external` network can target `http://api:8080` if that alias is unique on the shared network. Otherwise assign a stack-specific alias in an override and use it as the upstream. `127.0.0.1` inside a proxy container refers to the proxy itself.
 
@@ -61,24 +67,18 @@ WEB_PORT=5000 docker compose --env-file .env -f deploy/docker-compose.bind.yml c
 WEB_PORT=5000 docker compose --env-file .env -f deploy/docker-compose.bind.yml up -d
 ```
 
-The tailored profile requires the existing `containers-external` network and the
-scripts installed at `/dockershare/containers/conquest/config/db`. Keep its
-`conquest` project name and existing data path when updating that deployment.
-
-Update a Compose deployment with:
-
-```bash
-docker compose pull
-docker compose up -d --remove-orphans
-```
+The tailored profile uses the existing `containers-external` network and
+`/dockershare/containers/conquest/db` for PostgreSQL data. Confirm the source
+directory and project name before updating. Preserve custom names and network
+membership when adapting an existing stack. See [upgrade steps](#upgrading-to-010901).
 
 The old standalone `web` service no longer exists. Operational commands should target the `api` service.
 
 ## Database startup settings
 
 `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` are required by Compose
-and checked on every `db` startup, including existing volumes. Keep `docker/db/`
-beside the Compose file. Missing databases/logins and mismatched passwords are
+and checked on every `db` startup, including existing volumes.
+Missing databases/logins and mismatched passwords are
 repaired before the database becomes healthy. Existing rows and ownership remain.
 See [database startup](DATABASE_STARTUP.md) for examples, restrictions, failures,
 and credential rollback.
@@ -278,9 +278,8 @@ the job. Turn regeneration remains tied to player activity.
 
 | Setting | Verified purpose and limits |
 |---|---|
-| `db.image=postgres:16-alpine` | PostgreSQL 16 matches the data path and scripts; tag can receive minor/base updates; no major upgrade is included |
-| `db.entrypoint` and `command` | Run `bash /opt/sc-db/entrypoint.sh postgres` for startup reconciliation |
-| `db.volumes` | Root uses persistent `db_data`; tailored uses the existing conquest bind path; script mounts are read-only and request `create_host_path: false` |
+| `db.image` | The database image uses PostgreSQL 16 Alpine and supplies the startup scripts and default command |
+| `db.volumes` | Preserve the root project's `db_data` volume or the tailored profile's data bind. Never mount over `/opt/sc-db` |
 | `db.expose=5432` | Documents the database port; no host publication; services on its network can reach it |
 | `db.healthcheck` | Authenticated `SELECT 1` through `check.sh`; 5-second interval, 3-second timeout, 20 retries, 60-second start period |
 | `api.depends_on` | Initial startup waits for healthy PostgreSQL; does not restart API after a later database failure |
@@ -293,7 +292,7 @@ the job. Turn regeneration remains tied to player activity.
 | `volumes.db_data` | Retained across recreations; `docker compose down -v` deletes the root database volume |
 
 A successful configuration render does not prove that host ports are free,
-script files exist, an image is published, a database accepts connections, or a
+the data path is correct, an image is published, a database accepts connections, or a
 proxy can reach the application. Validate runtime health after deployment.
 
 ## Health endpoints
@@ -348,27 +347,49 @@ build. Use narrowly scoped private module patterns where necessary.
 The builder no longer switches to public DNS or disables checksum validation
 during a retry.
 
-## Upgrading to 01.09.00
+## Upgrading to 01.09.01
 
-1. Back up PostgreSQL and record the running image digest and settings. Keep the existing database, project name, volumes and secrets.
-2. Update any existing `SC_IMAGE` override to the verified digest or `ghcr.io/paulkakell/sovereign-conquest:01.09.00`. An old override takes precedence over the new Compose default.
-3. Pull the image, stop every old API worker, then start one new API. Startup applies [ordered migrations](MIGRATIONS.md), including planet title normalization and economic opening balances. Review the mapping for any former dual-owned planets before restoring public access. Wait for readiness before adding replicas with matching rules and intervals.
-4. Check `/api/livez`, `/api/readyz` and `/api/version`, sign in and check the game log. Confirm scheduled updates, database connectivity and your monitoring alerts.
+There is no new application migration from 01.09.00. For earlier versions,
+review the [ordered migrations](MIGRATIONS.md), including planet title
+normalization and economic opening balances. Rehearse with an isolated restore.
 
-For the root profile with a running database, use the following commands.
-For the bind profile, add `--env-file .env -f deploy/docker-compose.bind.yml`
-after `docker compose` throughout and check the configured web port.
+1. Close player access and stop all old API workers. Record the existing image
+   digests, project name, networks, storage and private settings. Verify a
+   backup of the current database.
+2. Update the Compose file and any `SC_IMAGE` and `SC_DB_IMAGE` overrides.
+   Remove script mounts or inline configs under `/opt/sc-db` and remove the
+   old database entrypoint and command overrides. Keep the existing data
+   mount, database identifiers and port assignments. See the
+   [Dockhand instructions](DATABASE_STARTUP.md#upgrade-an-existing-dockhand-stack)
+   if you manage the stack through its editor.
+3. Pull and recreate the database and a single API worker. Use the commands
+   below for the root profile. For the bind profile, add
+   `--env-file .env -f deploy/docker-compose.bind.yml` after `docker compose`
+   throughout. Keep the original project name. External database deployments
+   must follow the [production instructions](#required-production-settings)
+   instead, using both files and deploying only the API.
 
 ```bash
 docker compose config --quiet
-docker compose pull api
-docker compose stop api
-docker compose up -d --no-deps api
-docker compose logs --tail=100 api
+docker compose pull db api
+docker compose up -d --wait db api
+docker compose logs --tail=100 db api
 docker compose exec api /app/sovereign-api healthcheck
 ```
 
+Confirm `credentials_verified`, a healthy database and successful `/api/readyz`.
+Check `/api/version`, sign-in, saved game data and scheduled updates before
+adding replicas and reopening access.
+
 ## Rollback
+
+For 01.09.00, close player access, stop the updated workers and database,
+and keep a copy of the current data. Restore the previous image references,
+Compose file and matching settings. The older local profile needs its
+[01.09.00 scripts](https://github.com/paulkakell/sovereign-conquest/tree/v01.09.00/docker/db)
+mounted read-only at `/opt/sc-db`. Confirm the original data source before
+starting a single PostgreSQL server and API worker. Keep the TLS overlay
+for remote databases. Verify login, game state and readiness before reopening.
 
 For rollback to 01.07.01, close ingress, stop every API replica and preserve
 the upgraded database for audit and reconciliation. Restore the tested

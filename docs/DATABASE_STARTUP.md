@@ -1,15 +1,54 @@
 # Database startup and recovery
 
-The startup implementation introduced in 01.06.07 and integrated with the
-01.06.08 recovery update makes the Compose database settings authoritative at each `db`
-container start. PostgreSQL 16 remains the database image and existing `db_data`
-volumes remain compatible. Keep the repository's `docker/db/` directory beside
-`docker-compose.yml`; it is mounted read-only. No custom database image is needed.
+Version 01.09.01 packages `entrypoint.sh`, `check.sh` and `reconcile.sh` in
+[the PostgreSQL 16 image](../docker/db/Dockerfile). The bundled database
+checks the configured credentials on every start, including existing volumes.
+The only required database mount is the data directory.
 
-For the supplied conquest bind mount, port 5000, and existing container recovery,
-see the [deployment recovery guide](DB_RECOVERY_01.06.08.md).
+## Upgrade an existing Dockhand stack
 
-## Production and application migrations in 01.09.00
+A log entry saying `bash: /opt/sc-db/entrypoint.sh: No such file or directory`
+means PostgreSQL cannot start the wrapper. A bind mount can hide the packaged
+files even when Docker successfully pulls the new image. Updating the game
+image alone leaves the database container unchanged.
+
+1. Close access and stop all API workers. Record the stack name, old images,
+   network names and current data mount. Keep a tested backup and a protected
+   copy of the existing settings. If the database cannot start, preserve a
+   snapshot of the stopped cluster before making changes.
+2. In the current stack, use the two image settings below. Update any older
+   environment overrides. If the Compose file still specifies
+   `image: postgres:16-alpine` literally, change the `db.image` line too.
+   See [root Compose](../docker-compose.yml) and the
+   [bind example](../deploy/docker-compose.bind.yml) for the variable syntax.
+3. Remove the old `db.entrypoint` and `db.command` overrides. Remove any
+   mount or inline config targeting `/opt/sc-db` or the individual scripts.
+   Keep the existing health check and the API's `service_healthy` dependency.
+4. Preserve the source of `/var/lib/postgresql/data`. Keep the same Compose
+   project for `db_data` or the original bind path, such as
+   `/dockershare/containers/conquest/db`. Verify the directory holds the
+   intended cluster before redeploying. Preserve custom networks, database
+   name and role. Do not start two PostgreSQL servers against one directory.
+5. If the website uses host port 3001 and Dockhand uses 3000, set
+   `WEB_PORT=5000` if free. Keep `API_PORT` distinct on the root profile.
+   Save and redeploy both services, pulling the new images.
+6. Look for `credentials_verified` in the database log. Wait for a healthy
+   `db` and a running `api`, then verify the version and saved game before
+   reopening access. A stack restart alone keeps the old container settings.
+
+```dotenv
+SC_IMAGE=ghcr.io/paulkakell/sovereign-conquest:01.09.01
+SC_DB_IMAGE=ghcr.io/paulkakell/sovereign-conquest:db-01.09.01
+```
+
+For a game bound to loopback port 5000, run these checks on the Docker host.
+
+```bash
+curl -fsS http://127.0.0.1:5000/api/readyz
+curl -fsS http://127.0.0.1:5000/api/version
+```
+
+## Production and application migrations
 
 The following credential reconciliation steps apply to the bundled `db`
 service only. The [production overlay](CONFIGURATION.md#required-production-settings)
@@ -69,7 +108,8 @@ the password preserves all existing application privileges and data.
 | `POSTGRES_USER` | Yes | `sovereign`; missing role is created |
 | `POSTGRES_PASSWORD` | Yes | A unique secret; replaces a mismatched/expired password |
 | `POSTGRES_DB` | Yes | `sovereign_conquest`; missing database is created |
-| `SC_IMAGE` | Existing option | Pin the application to the validated release image/digest |
+| `SC_IMAGE` | Optional | Pin the game and API image |
+| `SC_DB_IMAGE` | Optional | Pin the matching database image or its verified digest |
 
 Names must contain 1 to 63 UTF-8 bytes and cannot contain tabs or newlines.
 `template0`, `template1`, empty passwords, and explicitly configured host `trust`
@@ -130,9 +170,10 @@ resolved HBA path must be absolute without double quotes or line breaks.
 
 ## Rollback
 
+For an image downgrade, follow the [rollback instructions](CONFIGURATION.md#rollback).
 Keep a backup and the prior environment values before changing credentials.
 To undo a password rotation, restore the prior `.env` and run the recreation
-command above while these scripts remain installed. This restores the credential
+command above with the packaged database image. This restores the credential
 without replacing the data. Then restore the prior Compose file and application
 image if required. Rolling back only the application image does not undo a role
 password change. Newly created databases/roles remain; remove them only after
@@ -145,7 +186,8 @@ python3 scripts/test-db-startup.py
 shellcheck docker/db/*.sh
 ```
 
-The container suite uses disposable, uniquely named volumes and no host network
+The suite builds the database image locally unless `SC_DB_IMAGE` names a
+preloaded candidate. It uses disposable, uniquely named volumes and no host network
 ports. It covers fresh initialization, legacy volumes, idempotency, rotation and
 credential rollback, missing databases/roles, a renamed bootstrap administrator,
 disabled/expired logins, quoted input, legacy trust, unsuccessful repair,

@@ -1,5 +1,12 @@
 # Changelog
 
+## 01.09.01 - 2026-12-11
+
+- Bundle the PostgreSQL 16 startup, credential reconciliation and health scripts in `ghcr.io/paulkakell/sovereign-conquest:db-01.09.01`. This fixes missing entrypoint errors when deploying a Compose file without a checkout.
+- Update both local Compose profiles to use the packaged image. Remove old script mounts when upgrading and keep the database data mount. Use `SC_DB_IMAGE` to pin the database independently.
+- Keep the game schema, player behavior, external PostgreSQL TLS profile and public website unchanged.
+- [Release notes](docs/RELEASE_NOTES_01.09.01.md) · [Dockhand upgrade](docs/DATABASE_STARTUP.md#upgrade-an-existing-dockhand-stack) · [Rollback](docs/CONFIGURATION.md#rollback)
+
 ## Public website 01.00.00 - 2026-12-11
 
 - **Additive.** Publish the public homepage, roadmap and guides independently of the game. Link to the portal, GitHub repository and both container images (f4aca2b).

@@ -22,6 +22,11 @@ func TestGHCRPublishWorkflowBuildsAndValidatesReleaseImage(t *testing.T) {
 	}
 
 	workflow := string(bs)
+	publishBytes, err := os.ReadFile(filepath.Join(repoRoot, "scripts", "publish-image.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher := string(publishBytes)
 	for _, want := range []string{
 		"name: Publish GHCR Image",
 		"workflow_dispatch:",
@@ -49,10 +54,10 @@ func TestGHCRPublishWorkflowBuildsAndValidatesReleaseImage(t *testing.T) {
 		"pull: true",
 		"trivy convert --format cyclonedx",
 		"actions/upload-artifact@v4",
-		"docker buildx imagetools inspect \"$candidate\" --format '{{json .Manifest}}'",
-		"digest=\"$(jq -er '.digest' container-security/published-descriptor.json)\"",
-		"docker buildx imagetools inspect \"$IMAGE@$digest\" --raw",
-		"config_digest=\"$(jq -er '.config_digest' container-security/combined-inventory.json)\"",
+		"file: ./docker/db/Dockerfile",
+		"tags: ${{ steps.release.outputs.db_candidate }}",
+		"db_candidate=$image:db-sha-$short_sha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT",
+		"database-sbom.cdx.json container-security/database-trivy.json",
 	} {
 		if !strings.Contains(workflow, want) {
 			t.Fatalf("GHCR publish workflow missing %q", want)
@@ -60,57 +65,86 @@ func TestGHCRPublishWorkflowBuildsAndValidatesReleaseImage(t *testing.T) {
 	}
 
 	for _, forbidden := range []string{"push: true", "ignore-unfixed: true", "continue-on-error: true", "docker push --quiet", "docker tag \"$candidate\""} {
-		if strings.Contains(workflow, forbidden) {
+		if strings.Contains(workflow, forbidden) || strings.Contains(publisher, forbidden) {
 			t.Fatalf("publish workflow permits unsafe pre-validation behavior: %q", forbidden)
 		}
 	}
 
 	// Publication must consume the validated image instead of rebuilding after checks.
-	previous := -1
+	remaining := workflow
 	for _, step := range []string{
 		"python3 scripts/go_builder.py",
+		"- name: Build database release candidate",
+		"- name: Validate database recovery before publishing candidates",
+		"SC_DB_IMAGE: ${{ steps.release.outputs.db_candidate }}",
+		"python3 scripts/test-db-startup.py",
 		"- name: Build combined release candidate",
 		"- name: Build standalone API release candidate",
 		"- name: Verify both API runtime inventories",
+		`database-inventory "${{ steps.release.outputs.db_candidate }}" > container-security/database-inventory.json`,
+		`inventory "$CANDIDATE_IMAGE" > container-security/combined-inventory.json`,
+		"- name: Scan database release candidate",
+		"image-ref: ${{ steps.release.outputs.db_candidate }}",
+		"output: container-security/database-trivy.json",
 		"- name: Scan combined release candidate",
+		"image-ref: ${{ steps.release.outputs.candidate }}",
+		"output: container-security/combined-trivy.json",
 		"- name: Scan standalone API release candidate",
 		"- name: Export SBOMs and enforce container vulnerability policy",
+		"database-vulnerabilities container-security/database-trivy.json",
+		"vulnerabilities container-security/combined-trivy.json",
 		"- name: Smoke-test both release candidates",
+		"SC_DB_IMAGE: ${{ steps.release.outputs.db_candidate }}",
+		"SC_IMAGE: ${{ steps.release.outputs.candidate }}",
 		"await waitForChecks({ github, context, core });",
 		"- name: Log in to GHCR after validation",
+		"- name: Push validated database image",
+		"bash scripts/publish-image.sh database",
 		"- name: Push validated release image",
+		"bash scripts/publish-image.sh combined",
+		"- name: Attest validated database provenance",
+		"subject-digest: ${{ steps.push_db.outputs.digest }}",
 		"- name: Attest validated image provenance",
+		"subject-digest: ${{ steps.push.outputs.digest }}",
 	} {
-		index := strings.Index(workflow, step)
-		if index <= previous {
+		_, rest, found := strings.Cut(remaining, step)
+		if !found {
 			t.Fatalf("publish workflow step missing or out of order: %q", step)
 		}
-		previous = index
+		remaining = rest
 	}
-	if !strings.Contains(workflow, "validated_id=\"$(jq -er '.image_id' container-security/combined-inventory.json)\"") ||
-		!strings.Contains(workflow, "[[ \"$(docker image inspect --format '{{.Id}}' \"$candidate\")\" == \"$validated_id\" ]]") {
-		t.Fatal("published image must match the image whose inventory was validated")
-	}
-	previous = -1
+	// Both promotions use the same verification code, with distinct tag and evidence prefixes.
+	remaining = publisher
 	for _, command := range []string{
-		"docker push \"$candidate\"",
-		"docker buildx imagetools inspect \"$candidate\"",
+		`combined) prefix=''`,
+		`database) prefix='db-'`,
+		`inventory="container-security/$1-inventory.json"`,
+		`evidence="container-security/${prefix}published"`,
+		`candidate="$IMAGE:${prefix}sha-$SHORT_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"`,
+		`validated_id="$(jq -er '.image_id' "$inventory")"`,
+		`config_digest="$(jq -er '.config_digest' "$inventory")"`,
+		`[[ "$(docker image inspect --format '{{.Id}}' "$candidate")" == "$validated_id" ]]`,
+		`docker push "$candidate"`,
+		`docker buildx imagetools inspect "$candidate" --format '{{json .Manifest}}'`,
+		`digest="$(jq -er '.digest' "$evidence-descriptor.json")"`,
 		"docker buildx imagetools inspect \"$IMAGE@$digest\" --raw",
 		"sha256sum --check -",
 		".config.digest == $expected",
+		`local ref="$IMAGE:$prefix$1"`,
 		`if [[ "$GITHUB_EVENT_NAME" != schedule ]]`,
 		`numbered="$(existing_digest "$VERSION")"`,
 		`for tag in "${tags[@]}"`,
+		`tag="$prefix$tag"`,
 		"docker buildx imagetools create --prefer-index=false --tag \"$IMAGE:$tag\" \"$IMAGE@$digest\"",
 		"docker buildx imagetools inspect \"$IMAGE:$tag\"",
 		"if [[ \"$alias_digest\" != \"$digest\" ]]",
 		"echo \"digest=$digest\" >> \"$GITHUB_OUTPUT\"",
 	} {
-		index := strings.Index(workflow, command)
-		if index <= previous {
+		_, rest, found := strings.Cut(remaining, command)
+		if !found {
 			t.Fatalf("release aliases must follow registry verification; missing or out of order: %q", command)
 		}
-		previous = index
+		remaining = rest
 	}
 
 	legacyPath := filepath.Join(repoRoot, ".github", "workflows", "docker-image.yml")

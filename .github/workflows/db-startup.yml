@@ -18,14 +18,18 @@ jobs:
   postgres:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      SC_DB_IMAGE: sovereign-conquest:db-validation
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Lint database scripts
         run: |
-          bash -n docker/db/entrypoint.sh docker/db/reconcile.sh docker/db/check.sh
+          for script in docker/db/*.sh; do bash -n "$script"; done
           shellcheck docker/db/*.sh
           python3 -m unittest discover -s scripts -p 'test_db_recovery.py' -v
-      - name: Exercise fresh and existing PostgreSQL volumes
+      - name: Build the PostgreSQL image with bundled scripts
+        run: docker build --pull --tag "$SC_DB_IMAGE" ./docker/db
+      - name: Verify fresh startup and upgrades from stock and bind-mounted PostgreSQL
         run: python3 scripts/test-db-startup.py

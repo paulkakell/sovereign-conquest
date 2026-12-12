@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail closed on unexpected API runtime contents or container vulnerabilities."""
+"""Fail closed on unexpected runtime contents or container vulnerabilities."""
 
 import argparse
 import hashlib
@@ -168,7 +168,29 @@ def saved_config_digest(archive):
     return digest
 
 
-def inspect_image(image):
+DB_SCRIPTS = ("entrypoint.sh", "check.sh", "reconcile.sh")
+
+
+def check_database_inventory(config, archive):
+    """Ensure the DB starts and checks its own health without a source checkout."""
+    require(config.get("Entrypoint") == ["bash", "/opt/sc-db/entrypoint.sh"] and
+            config.get("Cmd") == ["postgres"], "Unexpected database entrypoint or command")
+    require(config.get("Healthcheck", {}).get("Test") == ["CMD", "bash", "/opt/sc-db/check.sh"],
+            "Missing database health check")
+    hashes = {}
+    for script in DB_SCRIPTS:
+        path = "opt/sc-db/" + script
+        member = archive.getmember(path) if path in archive.getnames() else None
+        require(member is not None and member.isfile() and member.uid == 0 and
+                member.mode & 0o7777 == 0o644, f"Missing or unsafe database script: {path}")
+        expected = (pathlib.Path(__file__).resolve().parents[1] / "docker/db" / script).read_bytes()
+        with archive.extractfile(member) as stream:
+            require(stream.read(len(expected) + 1) == expected, f"Wrong database script: {path}")
+        hashes[script] = hashlib.sha256(expected).hexdigest()
+    return {"scripts": hashes, "status": "passed"}
+
+
+def inspect_image(image, database=False):
     inspection = json.loads(subprocess.check_output(["docker", "image", "inspect", image], text=True))
     require(len(inspection) == 1, "Expected exactly one image")
     image_id = inspection[0]["Id"]
@@ -178,7 +200,8 @@ def inspect_image(image):
             output = pathlib.Path(directory) / "runtime.tar"
             subprocess.run(["docker", "export", "--output", str(output), container], check=True)
             with tarfile.open(output, mode="r:") as archive:
-                result = check_inventory(inspection[0]["Config"], archive)
+                check = check_database_inventory if database else check_inventory
+                result = check(inspection[0]["Config"], archive)
             saved = pathlib.Path(directory) / "image.tar"
             subprocess.run(["docker", "image", "save", "--output", str(saved), image_id], check=True)
             with tarfile.open(saved, mode="r:") as archive:
@@ -186,15 +209,16 @@ def inspect_image(image):
             result.update({"image": image, "image_id": image_id, "config_digest": config_digest})
             print(json.dumps(result, indent=2))
     finally:
-        subprocess.run(["docker", "rm", "--force", container], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(["docker", "rm", "--force", "--volumes", container], check=True, stdout=subprocess.DEVNULL)
 
 
-def check_vulnerabilities(report):
+def check_vulnerabilities(report, database=False):
     require(report.get("SchemaVersion") == 2, "Unrecognized Trivy report schema")
     require(report.get("ArtifactType") == "container_image", "Trivy report is not a container image scan")
     results = report.get("Results")
-    require(isinstance(results, list) and any(result.get("Type") == "gobinary" for result in results),
-            "Trivy report does not contain a Go binary analysis")
+    required_type = "alpine" if database else "gobinary"
+    require(isinstance(results, list) and any(result.get("Type") == required_type for result in results),
+            f"Trivy report does not contain a {required_type} analysis")
     blocked = []
     for result in results:
         for vulnerability in result.get("Vulnerabilities") or []:
@@ -209,15 +233,16 @@ def check_vulnerabilities(report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("inventory", "vulnerabilities"))
+    parser.add_argument("mode", choices=("inventory", "vulnerabilities", "database-inventory", "database-vulnerabilities"))
     parser.add_argument("target", help="Docker image reference or Trivy JSON report path")
     args = parser.parse_args()
     try:
-        if args.mode == "inventory":
-            inspect_image(args.target)
+        database = args.mode.startswith("database-")
+        if args.mode.endswith("inventory"):
+            inspect_image(args.target, database)
         else:
             with open(args.target, encoding="utf-8") as source:
-                print(json.dumps(check_vulnerabilities(json.load(source)), indent=2))
+                print(json.dumps(check_vulnerabilities(json.load(source), database), indent=2))
     except (ValueError, OSError, tarfile.TarError, subprocess.CalledProcessError) as error:
         print(f"Container security gate failed: {error}", file=sys.stderr)
         return 1

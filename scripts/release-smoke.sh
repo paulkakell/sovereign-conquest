@@ -3,6 +3,7 @@ set -Eeuo pipefail
 
 required_variables=(
   SC_IMAGE
+  SC_DB_IMAGE
   SC_EXPECTED_VERSION
   SC_HOST_PORT
   SC_NAME_PREFIX
@@ -54,7 +55,7 @@ show_diagnostics() {
 cleanup() {
   local exit_code=$?
   show_diagnostics "$exit_code"
-  docker rm -f "$app" "$db" >/dev/null 2>&1 || true
+  docker rm -fv "$app" "$db" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
   if [[ -n "${certs:-}" ]]; then rm -rf -- "$certs"; fi
   exit "$exit_code"
@@ -126,8 +127,6 @@ docker run --detach \
   --name "$db" \
   --network "$network" \
   --entrypoint bash \
-  --volume "$(pwd)/docker/db:/opt/sc-db:ro" \
-  --health-cmd='bash /opt/sc-db/check.sh' \
   --health-interval=1s \
   --health-timeout=3s \
   --health-start-period=1s \
@@ -137,7 +136,7 @@ docker run --detach \
   --env POSTGRES_DB=sovereign_conquest \
   --volume "$certs/server.key:/tmp/sc-server.key:ro" \
   --volume "$certs/server.pem:/tmp/sc-server.pem:ro" \
-  postgres:16-alpine -ec '
+  "$SC_DB_IMAGE" -ec '
     cp /tmp/sc-server.key /tmp/server.key
     chmod 600 /tmp/server.key
     chown postgres:postgres /tmp/server.key

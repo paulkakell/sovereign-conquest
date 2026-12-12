@@ -2,12 +2,14 @@
 
 The public website and the game run in **separate Compose projects**. The website
 links to the portal. Players sign in only on the portal. Website updates leave
-the game, its database and its player sessions running.
+the game, its database and its player sessions running. Site 01.00.00 may
+still link to the 01.09.00 game package until its next release. Check the
+[current game configuration](CONFIGURATION.md) for matching game and database tags.
 
 | HTTPS host | Package | Image version | Host proxy target |
 | --- | --- | --- | --- |
 | [sovereignconquest.org](https://sovereignconquest.org/) | [Website on GHCR](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest-site) | `01.00.00` | `http://127.0.0.1:3001` |
-| [portal.sovereignconquest.org](https://portal.sovereignconquest.org/) | [Game on GHCR](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest) | `01.09.00` | `http://127.0.0.1:3000` or `http://127.0.0.1:5000` for the tailored profile |
+| [portal.sovereignconquest.org](https://portal.sovereignconquest.org/) | [Game on GHCR](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest) | `01.09.01` | `http://127.0.0.1:3000` or `http://127.0.0.1:5000` for the tailored profile |
 
 These loopback targets apply to a reverse proxy running on the Docker host.
 For a proxy in a container, use [the network setup below](#npmplus-on-docker).
@@ -19,7 +21,6 @@ The [public site mirror](https://github.com/users/paulkakell/packages/container/
 
 ```bash
 docker pull ghcr.io/paulkakell/sovereign-conquest:site-01.00.00
-docker pull ghcr.io/paulkakell/sovereign-conquest:01.09.00
 ```
 
 From the repository root, run these Bash commands. The website requires only
@@ -58,7 +59,7 @@ flowchart TD
 Export overrides before running Compose. For a persistent installation put
 them in a site-only environment file outside the source tree and replace
 `--env-file /dev/null` with its path in all commands. The game continues to use
-`SC_IMAGE` and `WEB_PORT`. For example, set `WEB_PORT=5000` in the tailored
+`SC_IMAGE`, `SC_DB_IMAGE` (bundled database only) and `WEB_PORT`. For example, set `WEB_PORT=5000` in the tailored
 game profile. See [game deployment and production database TLS](CONFIGURATION.md#required-production-settings)
 before starting or upgrading the portal.
 
@@ -123,7 +124,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://sovereignconquest.org/api/vers
 ```
 
 The site should report `X-Site-Version: 01.00.00` and the portal should report
-`01.09.00` for this release. The last HTTP request should return 404. If it returns game JSON, remove any shared API
+`01.09.01` for this release. The last HTTP request should return 404. If it returns game JSON, remove any shared API
 location on the apex proxy. For a 502, check the upstream name and port from
 the proxy's own network. Open the play link in a browser, check the hostname
 before entering credentials and verify the current player's saved progress.
