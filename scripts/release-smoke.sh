@@ -56,8 +56,10 @@ cleanup() {
   show_diagnostics "$exit_code"
   docker rm -f "$app" "$db" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
+  if [[ -n "${certs:-}" ]]; then rm -rf -- "$certs"; fi
   exit "$exit_code"
 }
+certs=""
 trap cleanup EXIT
 
 wait_for_database() {
@@ -108,6 +110,18 @@ fi
 
 docker network create "$network" >/dev/null
 
+# Exercise the same hostname and CA checks used by the production overlay.
+certs="$(mktemp -d)"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Smoke-CA' \
+  -addext 'basicConstraints=critical,CA:TRUE' \
+  -keyout "$certs/ca.key" -out "$certs/ca.pem" 2>/dev/null
+openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$db" \
+  -keyout "$certs/server.key" -out "$certs/server.csr" 2>/dev/null
+printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$db" > "$certs/extensions"
+openssl x509 -req -in "$certs/server.csr" -CA "$certs/ca.pem" -CAkey "$certs/ca.key" \
+  -CAcreateserial -days 1 -out "$certs/server.pem" -extfile "$certs/extensions"
+chmod 644 "$certs/ca.pem" "$certs/server.pem"
+
 docker run --detach \
   --name "$db" \
   --network "$network" \
@@ -121,11 +135,18 @@ docker run --detach \
   --env POSTGRES_USER=sovereign \
   --env "POSTGRES_PASSWORD=$SC_DB_PASSWORD" \
   --env POSTGRES_DB=sovereign_conquest \
-  postgres:16-alpine /opt/sc-db/entrypoint.sh postgres >/dev/null
+  --volume "$certs/server.key:/tmp/sc-server.key:ro" \
+  --volume "$certs/server.pem:/tmp/sc-server.pem:ro" \
+  postgres:16-alpine -ec '
+    cp /tmp/sc-server.key /tmp/server.key
+    chmod 600 /tmp/server.key
+    chown postgres:postgres /tmp/server.key
+    exec bash /opt/sc-db/entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/sc-server.pem -c ssl_key_file=/tmp/server.key
+  ' >/dev/null
 
 wait_for_database
 
-database_url="postgres://${db}:5432/?sslmode=disable"
+database_url="postgres://${db}:5432/?sslmode=verify-full"
 
 docker run --detach \
   --name "$app" \
@@ -139,7 +160,10 @@ docker run --detach \
   --health-start-period=1s \
   --health-retries=90 \
   --publish "127.0.0.1:${SC_HOST_PORT}:8080" \
-  --env APP_ENV=development \
+  --volume "$certs/ca.pem:/run/certs/postgres-ca.pem:ro" \
+  --env PGSSLROOTCERT=/run/certs/postgres-ca.pem \
+  --env SC_VERIFY_DB_IDENTITY=true \
+  --env APP_ENV=production \
   --env "DATABASE_URL=$database_url" \
   --env PGUSER=sovereign \
   --env "PGPASSWORD=$SC_DB_PASSWORD" \
@@ -175,13 +199,13 @@ token="$(jq --exit-status --raw-output '.token' <<<"$registration")"
 
 curl --fail --silent --show-error \
   --header "Authorization: Bearer $token" \
-  "$base_url/api/state" | jq --exit-status '.state != null' >/dev/null
+  "$base_url/api/state" | jq --exit-status '.state.turns == 100 and .state.xp == 0 and .sector.is_protectorate == true' >/dev/null
 
 curl --fail --silent --show-error \
   --header "Authorization: Bearer $token" \
   --header 'Content-Type: application/json' \
   --data '{"type":"SCAN"}' \
-  "$base_url/api/command" | jq --exit-status '.ok == true or .message != null' >/dev/null
+  "$base_url/api/command" | jq --exit-status '.ok == true and .state.turns == 99 and .state.xp == 10 and .sector.id == .state.sector_id' >/dev/null
 
 SC_SMOKE_BASE_URL="$base_url" python3 scripts/test-api-passwords.py
 

@@ -53,14 +53,20 @@ jobs:
           cache-dependency-path: server/go.sum
 
       - name: Test builder version policy
-        run: python3 -m unittest discover -s scripts -p 'test_go_builder.py' -v
+        run: |
+          shellcheck server/scripts/build_api.sh
+          python3 -m unittest discover -s scripts -p 'test_go_builder.py' -v
+          python3 -m unittest discover -s scripts -p 'test_build_policy.py' -v
 
       - name: Verify JavaScript syntax
         run: |
-          node --check web/static/admin-users.js
-          node --check web/static/app.js
-          node --check web/static/compat-010601.js
-          node --check web/static/bug.js
+          for file in web/static/*.js; do node --check "$file"; done
+
+      - name: Test player controls in Chrome
+        run: |
+          python3 -m venv "$RUNNER_TEMP/sc-browser"
+          "$RUNNER_TEMP/sc-browser/bin/python" -m pip install playwright==1.58.0
+          "$RUNNER_TEMP/sc-browser/bin/python" scripts/test-player-browser.py
 
       - name: Test release finalization safeguards
         run: node --test scripts/*.test.cjs

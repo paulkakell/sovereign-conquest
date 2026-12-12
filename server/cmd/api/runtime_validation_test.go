@@ -160,3 +160,44 @@ func TestStartupLogsAllSecretFailuresBeforeDatabaseAccess(t *testing.T) {
 		})
 	}
 }
+
+func TestProductionTransportRejectsAmbiguousModes(t *testing.T) {
+	cfg := validStartupConfig(t)
+	t.Setenv("APP_ENV", "production")
+	for _, value := range []string{"sslmode=verify-full&sslmode=disable", "sslmode=disable&sslmode=require", "sslmode=require&ssl=true", "sslmode=prefer", "sslmode=allow", "sslmode=require&host=/tmp", "sslmode=require&host=localhost,/tmp"} {
+		cfg.DatabaseURL = "postgres://fixture:database-fixture@127.0.0.1/fixture?" + value
+		if err := validateRuntimeConfiguration(cfg); err == nil {
+			t.Errorf("accepted non-TLS or ambiguous configuration: %s", value)
+		}
+	}
+}
+
+func TestVerifiedProductionOverlay(t *testing.T) {
+	cfg := validStartupConfig(t)
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("SC_VERIFY_DB_IDENTITY", "true")
+	t.Setenv("PGPASSWORD", "fixture")
+	t.Setenv("PGSSLROOTCERT", "system")
+	cfg.DatabaseURL = "postgres://db.example.org:5432/?sslmode=verify-full"
+	if err := validateRuntimeConfiguration(cfg); err != nil {
+		t.Errorf("verified connection rejected: %v", err)
+	}
+	for _, connection := range []string{
+		"postgres://db.example.org:5432/?sslmode=require",
+		"postgres://db.example.org:5432/?sslmode=verify-ca",
+		"postgres://db.example.org:5432/?sslmode=verify-full&host=other.example.org",
+		"postgres://user:secret@db.example.org:5432/?sslmode=verify-full",
+		"postgres://db.example.org:5432/unintended?sslmode=verify-full",
+		"postgres://db.example.org:5432/?sslmode=verify-full#fragment",
+	} {
+		cfg.DatabaseURL = connection
+		if err := validateRuntimeConfiguration(cfg); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Errorf("production overlay failed closed-validation contract")
+		}
+	}
+	t.Setenv("PGSSLROOTCERT", filepath.Join(t.TempDir(), "absent"))
+	cfg.DatabaseURL = "postgres://db.example.org:5432/?sslmode=verify-full"
+	if err := validateRuntimeConfiguration(cfg); err == nil {
+		t.Error("missing CA accepted")
+	}
+}

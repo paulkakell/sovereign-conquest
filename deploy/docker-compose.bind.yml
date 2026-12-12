@@ -1,4 +1,4 @@
-# Deployment configuration 01.07.01. Use as a standalone Compose file.
+# Deployment configuration 01.09.00. Use as a standalone Compose file.
 # The database scripts also work with the published 01.06.06 API image.
 name: conquest
 services:
@@ -31,7 +31,7 @@ services:
       - net_internal
 
   api:
-    image: "${SC_IMAGE:-ghcr.io/paulkakell/sovereign-conquest:01.07.01}"
+    image: "${SC_IMAGE:-ghcr.io/paulkakell/sovereign-conquest:01.09.00}"
     pull_policy: "${SC_PULL_POLICY:-always}"
     restart: unless-stopped
     init: true
@@ -48,6 +48,8 @@ services:
       INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:?Set INITIAL_ADMIN_PASSWORD}
       UNIVERSE_SEED: ${UNIVERSE_SEED:-2002}
       UNIVERSE_SECTORS: ${UNIVERSE_SECTORS:-200}
+      SEASON_MODE: ${SEASON_MODE:-casual}
+      BASE_TURNS: ${BASE_TURNS:-100}
       TURN_REGEN_SECONDS: ${TURN_REGEN_SECONDS:-120}
       PORT_TICK_SECONDS: ${PORT_TICK_SECONDS:-60}
       PLANET_TICK_SECONDS: ${PLANET_TICK_SECONDS:-60}

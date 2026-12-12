@@ -32,7 +32,7 @@ REQUIRED = {
 
 
 class ComposeConfigurationTests(unittest.TestCase):
-    def render(self, profile, settings, success=True):
+    def render(self, profile, settings, success=True, production=False):
         command = shlex.split(os.environ.get("SC_COMPOSE_COMMAND", "docker compose"))
         # Do not let the caller's deployment credentials or COMPOSE_FILE override
         # fixtures. Never write a real .env inside the source checkout.
@@ -46,6 +46,7 @@ class ComposeConfigurationTests(unittest.TestCase):
             env_file.write_text("\n".join(lines) + "\n")
             result = subprocess.run(
                 [*command, "--env-file", str(env_file), "-f", str(ROOT / profile),
+                 *(["-f", str(ROOT / "deploy/docker-compose.production.yml")] if production else []),
                  "config", "--format", "json"],
                 cwd=ROOT, env=environment, capture_output=True, text=True,
                 timeout=30, check=False,
@@ -103,7 +104,7 @@ class ComposeConfigurationTests(unittest.TestCase):
             "APP_ENV": "production", "TRUST_PROXY_HEADERS": "true",
             "ADMIN_SECRET": "Compose-Reset-Fixture-Only-2026-Long",
             "INITIAL_ADMIN_USERNAME": "fixture_operator", "UNIVERSE_SEED": "-17",
-            "UNIVERSE_SECTORS": "42", "TURN_REGEN_SECONDS": "30",
+            "UNIVERSE_SECTORS": "42", "BASE_TURNS": "720", "SEASON_MODE": "competitive", "TURN_REGEN_SECONDS": "30",
             "PORT_TICK_SECONDS": "0", "PLANET_TICK_SECONDS": "10",
             "EVENT_TICK_SECONDS": "20", "PROTECTORATE_TICK_SECONDS": "25",
         }
@@ -126,6 +127,31 @@ class ComposeConfigurationTests(unittest.TestCase):
                 for port in api["ports"]:
                     self.assertEqual(port["target"], 8080)
                     self.assertEqual(port["host_ip"], "127.0.0.1")
+
+    def test_production_overlay_isolates_remote_credentials_and_verifies_server(self):
+        settings = dict(REQUIRED, SC_DATABASE_URL="postgres://fixture.example:5432/",
+                        SC_DB_CA_FILE="/tmp/sc-ca-fixture.crt")
+        for profile in PROFILES:
+            with self.subTest(profile=profile):
+                services = self.render(profile, settings, production=True)["services"]
+                self.assertEqual(set(services), {"api"})
+                api = services["api"]
+                self.assertFalse(api.get("depends_on"))
+                env = api["environment"]
+                self.assertEqual(env["APP_ENV"], "production")
+                self.assertEqual(env["DATABASE_URL"], settings["SC_DATABASE_URL"] + "?sslmode=verify-full")
+                self.assertEqual(env["SC_VERIFY_DB_IDENTITY"], "true")
+                self.assertEqual(env["PGPASSWORD"], REQUIRED["POSTGRES_PASSWORD"])
+                mount, = api["volumes"]
+                self.assertEqual(mount["source"], settings["SC_DB_CA_FILE"])
+                self.assertEqual(mount["target"], env["PGSSLROOTCERT"])
+                self.assertTrue(mount["read_only"])
+                self.assertFalse(mount.get("bind", {}).get("create_host_path", False))
+                for key in ("SC_DATABASE_URL", "SC_DB_CA_FILE"):
+                    missing = dict(settings)
+                    del missing[key]
+                    err = self.render(profile, missing, False, production=True)
+                    self.assertIn(key, err.stderr)
 
     def test_default_and_shared_example_ports_are_explicit(self):
         for profile, expected in zip(PROFILES, ({"3000", "8080"}, {"5000"})):

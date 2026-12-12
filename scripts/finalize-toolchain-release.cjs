@@ -15,11 +15,15 @@ async function absentOn404(call) {
   }
 }
 
-async function finalize({ github, context, core }) {
+async function finalize(options) {
+  return finalizeVersion(options, VERSION, 'v01.07.00', PREVIOUS_SHA);
+}
+
+async function finalizeVersion({ github, context, core }, version, previousTag, previousSha) {
   const { owner, repo } = context.repo;
   const repository = { owner, repo };
   const trigger = context.payload.workflow_run;
-  const skip = reason => { core.info(`Toolchain release skipped: ${reason}`); return { skipped: reason }; };
+  const skip = reason => { core.info(`Release skipped: ${reason}`); return { skipped: reason }; };
   if (owner !== 'paulkakell' || repo !== 'sovereign-conquest') return skip('unexpected repository');
   if (!trigger || !TRUSTED_EVENTS.has(trigger.event) || trigger.head_branch !== 'main' || trigger.conclusion !== 'success' ||
       trigger.head_repository?.full_name !== `${owner}/${repo}`) return skip('untrusted or unsuccessful trigger');
@@ -38,7 +42,7 @@ async function finalize({ github, context, core }) {
     }
     return Buffer.from(data.content, 'base64').toString('utf8').trim();
   };
-  if (await readFile('VERSION') !== VERSION) return skip('different release version');
+  if (await readFile('VERSION') !== version) return skip('different release version');
 
   const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, {
     ...repository, branch: 'main', head_sha: sha, per_page: 100,
@@ -63,10 +67,10 @@ async function finalize({ github, context, core }) {
     if (object.type !== 'commit') throw new Error(`Tag ${tag} does not resolve to a commit`);
     return object.sha;
   };
-  if (await tagTarget('v01.07.00') !== PREVIOUS_SHA) throw new Error('Previous release tag is missing or changed');
-  const notes = await readFile(`docs/RELEASE_NOTES_${VERSION}.md`);
+  if (await tagTarget(previousTag) !== previousSha) throw new Error('Previous release tag is missing or changed');
+  const notes = await readFile(`docs/RELEASE_NOTES_${version}.md`);
   if (!notes) throw new Error('Release notes are empty');
-  const tag = `v${VERSION}`;
+  const tag = `v${version}`;
   const existingTag = await tagTarget(tag);
   if (existingTag && existingTag !== sha) throw new Error('Release tag points elsewhere; refusing to move it');
   const release = await absentOn404(() => github.rest.repos.getReleaseByTag({ ...repository, tag }));
@@ -81,13 +85,14 @@ async function finalize({ github, context, core }) {
     await assertMain();
     await github.rest.repos.createRelease({
       ...repository, tag_name: tag, target_commitish: sha,
-      name: `Sovereign Conquest ${VERSION}`, body: notes, draft: false, prerelease: false,
+      name: `Sovereign Conquest ${version}`, body: notes, draft: false, prerelease: false,
     });
   }
-  return { version: VERSION, sha };
+  return { version: version, sha };
 }
 
 module.exports = finalize;
+module.exports.finalizeVersion = finalizeVersion;
 module.exports.VERSION = VERSION;
 module.exports.PREVIOUS_SHA = PREVIOUS_SHA;
 

@@ -257,7 +257,8 @@ class PublicationWorkflowTests(unittest.TestCase):
     oci_manifest = "application/vnd.oci.image.manifest.v1+json"
 
     def run_publication(self, local_id=None, remote_id=None, registry_digest=None, classic=False,
-                        media_type=oci_manifest, changed_tag=None, missing_config=False):
+                        media_type=oci_manifest, changed_tag=None, missing_config=False,
+                        existing=None, event="push", probe_error=None):
         repo = pathlib.Path(__file__).resolve().parents[1]
         workflow = (repo / ".github/workflows/publish-ghcr.yml").read_text()
         step = workflow.split("      - name: Push validated release image\n", 1)[1]
@@ -292,6 +293,17 @@ elif args[:3] == ["buildx", "imagetools", "inspect"]:
     if args[-1] == "--raw":
         sys.stdout.write(os.environ["MOCK_MANIFEST"])
     else:
+        if args[3] in {os.environ["IMAGE"] + ":" + t for t in ("01.06.06", "sha-abc123")}:
+            tag = args[3].split(":")[-1]
+            created = [json.loads(line) for line in open(os.environ["MOCK_DOCKER_LOG"])]
+            if not any("create" in a and args[3] in a for a in created):
+                if os.environ["MOCK_PROBE_ERROR"]:
+                    sys.exit(os.environ["MOCK_PROBE_ERROR"])
+                existing = json.loads(os.environ["MOCK_EXISTING"])
+                if tag not in existing:
+                    sys.exit("ERROR: " + args[3] + ": not found")
+                print(json.dumps({"digest": existing[tag]}))
+                sys.exit(0)
         digest = os.environ["MOCK_REGISTRY_DIGEST"]
         if args[3] == os.environ["MOCK_CHANGED_TAG"]:
             digest = "sha256:" + "d" * 64
@@ -308,6 +320,8 @@ elif args[:3] != ["buildx", "imagetools", "create"]:
                 "PATH": str(root) + os.pathsep + env["PATH"],
                 "IMAGE": "ghcr.io/example/sovereign-conquest",
                 "VERSION": "01.06.06", "SHORT_SHA": "abc123",
+                "GITHUB_RUN_ID": "1234", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_EVENT_NAME": event,
+                "MOCK_EXISTING": json.dumps(existing or {}), "MOCK_PROBE_ERROR": probe_error or "",
                 "GITHUB_OUTPUT": str(root / "github-output"),
                 "MOCK_DOCKER_LOG": str(root / "docker-calls"),
                 "MOCK_LOCAL_ID": local_id or validated_id,
@@ -332,12 +346,28 @@ elif args[:3] != ["buildx", "imagetools", "create"]:
                 self.assertTrue(ref.startswith(image + "@sha256:"))
                 self.assertEqual(outputs, f"digest={ref.split('@')[1]}\n")
                 self.assertEqual(published, ref + "\n")
-                self.assertEqual([call[-1] for call in calls if call[0] == "push"], [image + ":sha-abc123"])
-                for offset, tag in ((1, "01.06.06"), (3, "main")):
+                self.assertEqual([call[-1] for call in calls if call[0] == "push"], [image + ":sha-abc123-1234-2"])
+                for offset, tag in ((3, "sha-abc123"), (5, "01.06.06"), (7, "main")):
                     self.assertEqual(calls[raw_index + offset], [
                         "buildx", "imagetools", "create", "--prefer-index=false", "--tag", image + ":" + tag, ref])
                     self.assertEqual(calls[raw_index + offset + 1][:4], [
                         "buildx", "imagetools", "inspect", image + ":" + tag])
+
+    def test_immutable_aliases_survive_refresh_and_rebuild(self):
+        old = "sha256:" + "d" * 64
+        for event, existing in (("push", {"01.06.06": old, "sha-abc123": old}), ("schedule", {})):
+            process, calls, _, _ = self.run_publication(event=event, existing=existing)
+            self.assertEqual(process.returncode, 0, process.stderr)
+            self.assertEqual([call[-2] for call in calls if "create" in call],
+                             ["ghcr.io/example/sovereign-conquest:main"])
+
+    def test_conflicts_and_inconclusive_probes_never_move_tags(self):
+        old = "sha256:" + "e" * 64
+        for args in ({"existing": {"01.06.06": old}}, {"existing": {"sha-abc123": old}},
+                     {"existing": {"01.06.06": "invalid"}}, {"probe_error": "ERROR: denied"}):
+            process, calls, _, _ = self.run_publication(**args)
+            self.assertNotEqual(process.returncode, 0)
+            self.assertFalse(any("create" in call for call in calls))
 
     def test_registry_configuration_mismatch_blocks_release_aliases(self):
         # Matching the Docker 29 local image ID alone must never satisfy this check.
@@ -345,7 +375,7 @@ elif args[:3] != ["buildx", "imagetools", "create"]:
         self.assertNotEqual(process.returncode, 0)
         self.assertIn("does not match", process.stderr)
         self.assertEqual([call[-1] for call in calls if call[0] == "push"],
-                         ["ghcr.io/example/sovereign-conquest:sha-abc123"])
+                         ["ghcr.io/example/sovereign-conquest:sha-abc123-1234-2"])
         self.assertFalse(any("create" in call for call in calls))
         self.assertEqual(outputs + published, "")
 
@@ -355,7 +385,7 @@ elif args[:3] != ["buildx", "imagetools", "create"]:
                 process, calls, outputs, published = self.run_publication(registry_digest=digest)
                 self.assertNotEqual(process.returncode, 0)
                 self.assertEqual([call[-1] for call in calls if call[0] == "push"],
-                                 ["ghcr.io/example/sovereign-conquest:sha-abc123"])
+                                 ["ghcr.io/example/sovereign-conquest:sha-abc123-1234-2"])
                 self.assertFalse(any("create" in call for call in calls))
                 self.assertEqual(outputs + published, "")
 
@@ -378,7 +408,7 @@ elif args[:3] != ["buildx", "imagetools", "create"]:
         self.assertEqual(outputs + published, "")
 
     def test_tag_mismatch_stops_before_next_tag_or_attestation(self):
-        for tag, count in (("01.06.06", 1), ("main", 2)):
+        for tag, count in (("sha-abc123", 1), ("01.06.06", 2), ("main", 3)):
             with self.subTest(tag=tag):
                 process, calls, outputs, published = self.run_publication(
                     changed_tag="ghcr.io/example/sovereign-conquest:" + tag)

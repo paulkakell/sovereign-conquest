@@ -9,6 +9,30 @@ volumes remain compatible. Keep the repository's `docker/db/` directory beside
 For the supplied conquest bind mount, port 5000, and existing container recovery,
 see the [deployment recovery guide](DB_RECOVERY_01.06.08.md).
 
+## Production and application migrations in 01.09.00
+
+The following credential reconciliation steps apply to the bundled `db`
+service only. The [production overlay](CONFIGURATION.md#required-production-settings)
+uses an existing TLS PostgreSQL server and a read-only CA certificate. It
+starts only the API. Manage credentials and backups on the external server.
+The API refuses plaintext, invalid CA and hostname mismatches in this mode.
+
+Both local and hosted databases run [ordered application migrations](MIGRATIONS.md)
+at API startup. Start one updated worker with all previous workers stopped.
+Keep a verified pre-upgrade backup. Investigate any rejected schema, invalid
+balances or incomplete universe before allowing play. Check migration history
+and converted planet titles with a trusted operator connection.
+
+```sql
+SELECT version, name, applied_at FROM schema_migrations ORDER BY version;
+SELECT sector_id, prior_player_id, prior_corp_id, decision
+FROM planet_title_mappings ORDER BY sector_id;
+```
+
+Verify the restored backup and prior image if a downgrade is necessary.
+See [release recovery](CONFIGURATION.md#rollback) before reverting.
+Credential recovery does not reverse application changes.
+
 ## Startup behavior
 
 1. Validate the database name, role name, and nonempty password.
