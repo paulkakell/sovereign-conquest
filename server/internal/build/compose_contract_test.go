@@ -3,10 +3,29 @@ package build
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
+
+	"sovereignconquest/internal/config"
 )
+
+func releaseVersion(t *testing.T, root string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, "VERSION"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := strings.TrimSpace(string(data))
+	if !regexp.MustCompile(`^[0-9]{2}\.[0-9]{2}\.[0-9]{2}$`).MatchString(version) {
+		t.Fatalf("invalid VERSION %q", version)
+	}
+	if config.Version != version {
+		t.Fatalf("API version %q differs from VERSION %q", config.Version, version)
+	}
+	return version
+}
 
 func TestComposeUsesCombinedGHCRImage(t *testing.T) {
 	_, file, _, ok := runtime.Caller(0)
@@ -14,6 +33,8 @@ func TestComposeUsesCombinedGHCRImage(t *testing.T) {
 		t.Fatal("runtime.Caller failed")
 	}
 	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
+	image := "ghcr.io/paulkakell/sovereign-conquest:" + releaseVersion(t, root)
+	imageDefault := `image: "${SC_IMAGE:-` + image + `}"`
 
 	composeBytes, err := os.ReadFile(filepath.Join(root, "docker-compose.yml"))
 	if err != nil {
@@ -23,12 +44,19 @@ func TestComposeUsesCombinedGHCRImage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read .env.example: %v", err)
 	}
+	bind, err := os.ReadFile(filepath.Join(root, "deploy", "docker-compose.bind.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(bind), imageDefault) {
+		t.Fatalf("docker-compose.bind.yml missing %q", imageDefault)
+	}
 
 	compose := string(composeBytes)
 	envExample := string(envBytes)
 
 	for _, required := range []string{
-		`image: "${SC_IMAGE:-ghcr.io/paulkakell/sovereign-conquest:01.07.00}"`,
+		imageDefault,
 		`pull_policy: "${SC_PULL_POLICY:-always}"`,
 		`WEB_ROOT: "/app/web"`,
 		`127.0.0.1:${WEB_PORT:-3000}:8080`,
@@ -54,7 +82,7 @@ func TestComposeUsesCombinedGHCRImage(t *testing.T) {
 	}
 
 	for _, required := range []string{
-		"SC_IMAGE=ghcr.io/paulkakell/sovereign-conquest:01.07.00",
+		"SC_IMAGE=" + image,
 		"SC_PULL_POLICY=always",
 		"WEB_PORT=3000",
 		"API_PORT=8080",

@@ -36,9 +36,11 @@ jobs:
           [[ "$version" =~ ^[0-9]{2}\.[0-9]{2}\.[0-9]{2}$ ]]
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           short_sha="${GITHUB_SHA:0:12}"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "image=$image" >> "$GITHUB_OUTPUT"
-          echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=$version"
+            echo "image=$image"
+            echo "short_sha=$short_sha"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
