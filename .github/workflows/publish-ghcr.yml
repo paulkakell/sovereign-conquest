@@ -5,6 +5,17 @@ on:
     - cron: '40 1 * * *'
   push:
     branches: [main]
+    # Site-only changes have their own version, registry and release job.
+    paths:
+      - 'VERSION'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'server/**'
+      - 'web/**'
+      - 'docker/**'
+      - 'deploy/**'
+      - 'docker-compose.yml'
+      - '.env.example'
   workflow_dispatch:
 
 permissions:
