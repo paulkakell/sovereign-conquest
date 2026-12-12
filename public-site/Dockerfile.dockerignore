@@ -1,0 +1,13 @@
+**
+!go.mod
+!VERSION
+!version.go
+!public-site/*.go
+!public-site/static/
+!public-site/static/**
+public-site/static/**/.*
+public-site/static/**/*.key
+public-site/static/**/*.pem
+public-site/static/**/*.env
+public-site/static/**/*.bak
+public-site/static/**/*.map

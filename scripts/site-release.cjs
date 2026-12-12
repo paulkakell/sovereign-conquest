@@ -23,13 +23,13 @@ function metadata({ context, env = process.env, read = path => readFileSync(path
       env.IMAGE !== image || !/^\d+$/.test(env.GITHUB_RUN_ID) || !/^\d+$/.test(env.GITHUB_RUN_ATTEMPT)) {
     throw new Error('Only the trusted site workflow on main may publish');
   }
-  const version = read('public-site/VERSION').trim();
+  const version = read('VERSION').trim();
   if (!versionPattern.test(version) || version !== env.SITE_VERSION) throw new Error('Site version mismatch');
-  const body = read('docs/RELEASE_NOTES_site_' + version + '.md').trim();
-  if (!body) throw new Error('Site release notes are empty');
+  const body = read('docs/RELEASE_NOTES_' + version + '.md').trim();
+  if (!body) throw new Error('Release notes are empty');
   const short = 'sha-' + sha.slice(0, 12);
   const candidate = image + ':' + [short, env.GITHUB_RUN_ID, env.GITHUB_RUN_ATTEMPT].join('-');
-  return { version, body, short, candidate, tag: 'site-v' + version, config: digest(env.SITE_CONFIG) };
+  return { version, body, short, candidate, tag: 'v' + version, config: digest(env.SITE_CONFIG) };
 }
 
 async function assertMain({ github, context }) {
@@ -121,9 +121,9 @@ async function publish(options) {
   const previous = await optional(readTag);
   const release = await optional(readRelease);
   if (previous && (previous.object.type !== 'commit' || previous.object.sha !== sha)) {
-    throw new Error('Refusing to move existing site tag');
+    throw new Error('Refusing to move existing release tag');
   }
-  if (release && (!previous || !matches(release))) throw new Error('Conflicting site release');
+  if (release && (!previous || !matches(release))) throw new Error('Conflicting release');
 
   // Only this site-prefixed alias may be created in the existing package.
   // Check every immutable alias before touching any of them. The only moving
@@ -131,7 +131,7 @@ async function publish(options) {
   const mirror = 'ghcr.io/' + repository + ':site-' + version;
   const aliases = [mirror, image + ':' + short, image + ':' + version];
   const current = aliases.map(alias => resolveManifest(run, alias, true));
-  if (current.some(value => value && value !== hash)) throw new Error('Existing site image differs. Increment public-site/VERSION');
+  if (current.some(value => value && value !== hash)) throw new Error('Existing site image differs. Increment VERSION');
   for (const [i, alias] of [...aliases, image + ':main'].entries()) {
     if (current[i] !== hash) {
       await assertMain(options);
@@ -140,17 +140,7 @@ async function publish(options) {
     }
     if (alias === mirror) await publicMirror(version, hash, options.request || fetch);
   }
-  if (!previous) {
-    await assertMain(options);
-    await git.createRef({ ...repo, ref: 'refs/tags/' + tag, sha });
-  }
-  if ((await readTag()).data.object.sha !== sha) throw new Error('Site Git tag mismatch');
-  if (!release) {
-    await assertMain(options);
-    await repos.createRelease({ ...repo, tag_name: tag, target_commitish: sha,
-      name: 'Sovereign Conquest public site ' + version, body, draft: false, prerelease: false, make_latest: 'false' });
-  }
-  if (!matches((await readRelease()).data)) throw new Error('Unverified site release notes');
+  // Only the unified finalizer may create a Git tag or GitHub release.
   return { tag, ref, mirror };
 }
 

@@ -6,7 +6,11 @@ Security fixes target the latest stable, tagged release listed on the
 [Releases page](https://github.com/paulkakell/sovereign-conquest/releases).
 Use the corresponding versioned image or a verified image digest.
 
-The [public website](docs/PUBLIC_SITE.md) and the game have separate release tags. Include the affected hostname and the website or game version in a report. The website uses embedded assets, serves no game API and requires no authentication secrets. Keep database credentials and portal cookies off the public host.
+Starting with `v01.10.01`, the [public website](docs/PUBLIC_SITE.md), game
+and bundled database share one Git tag. The services still deploy separately.
+Include the affected hostname and observed version in a report. The website
+uses embedded assets, serves no game API and requires no authentication
+secrets. Keep database credentials and portal cookies off the public host.
 
 | Version | Security maintenance |
 | --- | --- |
@@ -14,9 +18,9 @@ The [public website](docs/PUBLIC_SITE.md) and the game have separate release tag
 | Earlier releases | Upgrade to the latest release; backports are not guaranteed |
 | Development branches and untagged commits | Reports are welcome, but these are not supported production releases |
 
-The maintained application version is recorded in `VERSION`. Support does not
-mean the software is free of known defects; review the release notes and the
-[current security validation](docs/VALIDATION_01.09.00.md).
+The source release number is recorded in [VERSION](VERSION). Review the
+release notes for known issues and see the
+[01.09.00 security validation](docs/VALIDATION_01.09.00.md) for historical checks.
 
 ## Report a vulnerability privately
 
@@ -72,7 +76,7 @@ disrupting live games, accessing other players' data, or changing their assets.
 Use strong, unique secrets and verified TLS for production database connections.
 Keep PostgreSQL off public interfaces and place public application access behind
 TLS. Keep backups, pin deployment artifacts, and review release notes before
-upgrading. Follow the [upgrade and rollback procedure](docs/CONFIGURATION.md#upgrading-to-011000).
+upgrading. Follow the [upgrade and rollback procedure](docs/CONFIGURATION.md#upgrading-to-011001).
 Do not mix application versions against one game database. Use matching tick
 settings across replicas and monitor job failures. The current version enforces
 account restrictions and session revocation. Restrict access to administrative

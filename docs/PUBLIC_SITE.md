@@ -2,15 +2,15 @@
 
 The public website and the game run in **separate Compose projects**. The website
 links to the portal. Players sign in only on the portal. Website updates leave
-the game, its database and its player sessions running. Site 01.01.00
-includes the [public pilot walkthrough](https://sovereignconquest.org/docs/)
-for game 01.10.00. Check the
+the game, its database and its player sessions running. Both services use **01.10.01**.
+Check [What’s new](https://sovereignconquest.org/docs/#release) for the
+player instructions in this release. See the
 [current game configuration](CONFIGURATION.md) for matching game and database tags.
 
 | HTTPS host | Package | Image version | Host proxy target |
 | --- | --- | --- | --- |
-| [sovereignconquest.org](https://sovereignconquest.org/) | [Website on GHCR](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest-site) | `01.01.00` | `http://127.0.0.1:3001` |
-| [portal.sovereignconquest.org](https://portal.sovereignconquest.org/) | [Game on GHCR](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest) | `01.10.00` | `http://127.0.0.1:3000` or `http://127.0.0.1:5000` for the tailored profile |
+| [sovereignconquest.org](https://sovereignconquest.org/) | [Website on GHCR](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest-site) | `01.10.01` | `http://127.0.0.1:3001` |
+| [portal.sovereignconquest.org](https://portal.sovereignconquest.org/) | [Game on GHCR](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest) | `01.10.01` | `http://127.0.0.1:3000` or `http://127.0.0.1:5000` for the tailored profile |
 
 These loopback targets apply to a reverse proxy running on the Docker host.
 For a proxy in a container, use [the network setup below](#npmplus-on-docker).
@@ -18,10 +18,10 @@ Both application containers listen on port 8080 internally.
 
 ## Deploy the website
 
-The [public site mirror](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest?tag=site-01.01.00) is the default website source. Its distinct `site-` tag points to the same manifest as `ghcr.io/paulkakell/sovereign-conquest-site:01.01.00`. The dedicated package may require GitHub access. The release workflow checks anonymous access to the mirror and verifies the digest before creating the site release. Pulling either image does not restart a service.
+The [public site mirror](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest?tag=site-01.10.01) is the default website source. Its distinct `site-` tag points to the same manifest as `ghcr.io/paulkakell/sovereign-conquest-site:01.10.01`. The dedicated package may require GitHub access. The release workflow checks anonymous access to the mirror and verifies the digest before the shared release is finalized. Pulling either image does not restart a service.
 
 ```bash
-docker pull ghcr.io/paulkakell/sovereign-conquest:site-01.01.00
+docker pull ghcr.io/paulkakell/sovereign-conquest:site-01.10.01
 ```
 
 From the repository root, run these Bash commands. The website requires only
@@ -46,7 +46,7 @@ native health check. Use the host for shell commands.
 | Website variable | Default | Example use |
 | --- | --- | --- |
 | `SITE_PORT` | `3001` | `export SITE_PORT=3101` if 3001 is occupied. Adjust the host proxy and checks accordingly. |
-| `SITE_IMAGE` | `ghcr.io/paulkakell/sovereign-conquest:site-01.01.00` | Pin a verified digest or use `ghcr.io/paulkakell/sovereign-conquest-site:01.01.00` with package access. |
+| `SITE_IMAGE` | `ghcr.io/paulkakell/sovereign-conquest:site-01.10.01` | Pin a verified digest or use `ghcr.io/paulkakell/sovereign-conquest-site:01.10.01` with package access. |
 
 The site has no database connection or runtime calls to the portal.
 
@@ -124,8 +124,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://sovereignconquest.org/api/vers
 "${site[@]}" logs --tail=50 site
 ```
 
-The site should report `X-Site-Version: 01.01.00` and the portal should report
-`01.10.00` for this release. The last HTTP request should return 404. If it returns game JSON, remove any shared API
+The site should report `X-Site-Version: 01.10.01` and the portal should report
+`01.10.01` for this release. The last HTTP request should return 404. If it returns game JSON, remove any shared API
 location on the apex proxy. For a 502, check the upstream name and port from
 the proxy's own network. Open the play link in a browser, check the hostname
 before entering credentials and verify the current player's saved progress.
@@ -135,22 +135,34 @@ mobile. Monitor website health and portal readiness separately.
 
 ## Build and release
 
-The [website workflow](../.github/workflows/public-site.yml) builds from [public-site](../public-site/). To test a local
-build on an unused loopback port, run these commands from the repository root.
+The [website workflow](../.github/workflows/public-site.yml) uses the repository
+root as its Docker build context. The [allowlist](../public-site/Dockerfile.dockerignore)
+limits inputs to the site, its Go module and the shared version files. The server
+embeds [VERSION](../VERSION) and fills in the release number before computing
+page ETags. No version lookup crosses the network. Run these commands from the
+repository root to try a local build on an unused loopback port.
 
 ```bash
-docker build --pull -t sovereign-conquest-site:local public-site
+docker build --pull -f public-site/Dockerfile -t sovereign-conquest-site:local .
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   -p 127.0.0.1:3101:8080 sovereign-conquest-site:local
 ```
 
 In a second shell, check `curl -fsS http://127.0.0.1:3101/healthz`. Stop the test
-with Ctrl+C. Site changes on `main` trigger the separate tested website build.
-The pilot guide release uses Git tag `site-v01.01.00`. The numbered registry tag is
-protected. For changed release content, increment the website version and
-update its Compose default. Match the static server version, `public-site/VERSION`,
-release notes and tests. The `main` image tracks the latest validated build,
-and `sha-<first 12 commit characters>` identifies its source commit.
+with Ctrl+C.
+
+### Prepare each release
+
+1. Advance the root `VERSION` in `xx.xx.xx` format. Match the API version, portal badges, asset URLs and game, database and website Compose defaults to it. A site-only fix uses the next patch number.
+2. Update the [public guide](../public-site/static/docs/index.html) under **What’s new**. For a feature, show where to find it, what to do and how to recognize success. For a maintenance patch, explain the impact on existing players. Keep the detailed instructions, examples and in-game Help consistent.
+3. Update **Available now** on the [public roadmap](../public-site/static/roadmap/index.html) and the [development roadmap](ROADMAP.md). Keep future work separate. Use `{{VERSION}}` for the current number on public pages. Only planned milestones have literal version targets.
+4. Add one `docs/RELEASE_NOTES_xx.xx.xx.md` covering all images, update the changelog and run `BASE_SHA=$(git rev-parse origin/main) node scripts/site-release-check.cjs` from the feature branch. The checks compare the current guide and milestone with the base commit. Changing only numbers, links or formatting fails validation.
+5. After a merge, check the five workflows on the same main commit. CI, Build Validation and Database Startup must succeed before website promotion. The game publisher waits for those checks and the website. The finalizer verifies both publishers and creates one Git tag and GitHub release, such as `v01.10.01`. Scheduled image refreshes do not create releases.
+
+Deploy both Compose projects using the numbered images after publication.
+Existing image pins remain in effect until you update them. The dedicated
+site package retains its moving `main` and immutable `sha-<first 12 commit characters>`
+tags. Historical website tags remain available for rollback.
 
 ## Update and rollback
 
@@ -166,9 +178,9 @@ docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$run
 For an update, set `SITE_IMAGE` to the approved release reference, then run
 `"${site[@]}" pull site` and `"${site[@]}" up -d --wait site`. Keep the
 previous digest available until the new version passes both local and public
-checks. For a return from 01.01.00 to the original `site-v01.00.00`
-release, use the recorded digest for
-`ghcr.io/paulkakell/sovereign-conquest:site-01.00.00`. Place the 64-character
+checks. To restore the website paired with game 01.10.00, use the saved digest
+for the last independently numbered website image,
+`ghcr.io/paulkakell/sovereign-conquest:site-01.01.00`. Place the 64-character
 digest, without the `sha256:` prefix, in `PREVIOUS_SITE_SHA256`.
 
 ```bash

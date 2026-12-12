@@ -5,13 +5,16 @@ on:
     - cron: '40 1 * * *'
   push:
     branches: [main]
-    # Site-only changes have their own version, registry and release job.
+    # Keep these paths in sync with public-site.yml for each shared release.
     paths:
       - 'VERSION'
       - 'Dockerfile'
       - '.dockerignore'
       - 'server/**'
       - 'web/**'
+      - 'public-site/**'
+      - 'go.mod'
+      - 'version.go'
       - 'docker/**'
       - 'deploy/**'
       - 'docker-compose.yml'
@@ -212,7 +215,7 @@ jobs:
         with:
           script: |
             const { waitForChecks } = require('./scripts/release-gates.cjs');
-            await waitForChecks({ github, context, core });
+            await waitForChecks({ github, context, core, requireSite: true });
 
       - name: Log in to GHCR after validation
         uses: docker/login-action@v3

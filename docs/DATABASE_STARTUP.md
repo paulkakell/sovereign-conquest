@@ -37,8 +37,8 @@ image alone leaves the database container unchanged.
    reopening access. A stack restart alone keeps the old container settings.
 
 ```dotenv
-SC_IMAGE=ghcr.io/paulkakell/sovereign-conquest:01.10.00
-SC_DB_IMAGE=ghcr.io/paulkakell/sovereign-conquest:db-01.10.00
+SC_IMAGE=ghcr.io/paulkakell/sovereign-conquest:01.10.01
+SC_DB_IMAGE=ghcr.io/paulkakell/sovereign-conquest:db-01.10.01
 ```
 
 For a game bound to loopback port 5000, run these checks on the Docker host.

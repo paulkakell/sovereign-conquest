@@ -170,3 +170,23 @@ func BenchmarkPublicPage(b *testing.B) {
 		s.ServeHTTP(httptest.NewRecorder(), req)
 	}
 }
+
+func TestEmbeddedRelease(t *testing.T) {
+	files, err := fs.Sub(bundle, "static")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := loadSite(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range pages {
+		w := serve(s, "GET", route)
+		body := w.Body.String()
+		link := "/releases/tag/v" + version + `">Release ` + version + "</a>"
+		if w.Header().Get("X-Site-Version") != version || strings.Count(body, link) != 1 ||
+			strings.Contains(body, "{{VERSION}}") || strings.Contains(body, "/releases/tag/site-v") {
+			t.Errorf("inconsistent release on %s", route)
+		}
+	}
+}

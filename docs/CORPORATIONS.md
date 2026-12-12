@@ -1,4 +1,4 @@
-# Corporations and planet ownership in 01.10.00
+# Corporations and planet ownership in 01.10.01
 
 New to group play? Start with [joining a crew and sharing a report](PLAYER_GUIDE.md#corporations-and-shared-property). A personal colony remains yours after joining. Only transfer it if the group should keep it permanently.
 

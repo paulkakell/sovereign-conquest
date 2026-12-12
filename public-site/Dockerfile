@@ -2,8 +2,10 @@
 FROM golang:1.27.5-alpine3.24 AS build
 WORKDIR /src
 ENV CGO_ENABLED=0 GOPROXY=off GOTOOLCHAIN=local
-COPY VERSION go.mod *.go ./
-COPY static/ ./static/
+COPY VERSION go.mod version.go ./
+COPY public-site/*.go ./public-site/
+COPY public-site/static/ ./public-site/static/
+WORKDIR /src/public-site
 # The runtime has no document root or mounted game files. Fail the build
 # instead of silently losing a linked asset during embedding.
 RUN --network=none test -z "$(find static -type l -print)" \

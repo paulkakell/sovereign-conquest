@@ -5,8 +5,10 @@
 const VERSION = '01.07.01';
 const PREVIOUS_SHA = 'd96658942d86e08a90467fec2c45d0a70db406f7';
 const TRUSTED_EVENTS = new Set(['push', 'workflow_dispatch', 'schedule']);
+const RELEASE_EVENTS = new Set(['push', 'workflow_dispatch']);
 const { REQUIRED_WORKFLOWS: BASE_WORKFLOWS } = require('./finalize-release.cjs');
 const REQUIRED_WORKFLOWS = [...BASE_WORKFLOWS, ['Database Startup', '.github/workflows/db-startup.yml']];
+const UNIFIED_WORKFLOWS = [...REQUIRED_WORKFLOWS, ['Public site', '.github/workflows/public-site.yml']];
 
 async function absentOn404(call) {
   try { return await call(); } catch (error) {
@@ -19,13 +21,14 @@ async function finalize(options) {
   return finalizeVersion(options, VERSION, 'v01.07.00', PREVIOUS_SHA);
 }
 
-async function finalizeVersion({ github, context, core }, version, previousTag, previousSha) {
+async function finalizeVersion({ github, context, core, unified = false }, version, previousTag, previousSha) {
   const { owner, repo } = context.repo;
   const repository = { owner, repo };
   const trigger = context.payload.workflow_run;
   const skip = reason => { core.info(`Release skipped: ${reason}`); return { skipped: reason }; };
   if (owner !== 'paulkakell' || repo !== 'sovereign-conquest') return skip('unexpected repository');
-  if (!trigger || !TRUSTED_EVENTS.has(trigger.event) || trigger.head_branch !== 'main' || trigger.conclusion !== 'success' ||
+  const events = unified ? RELEASE_EVENTS : TRUSTED_EVENTS;
+  if (!trigger || !events.has(trigger.event) || trigger.head_branch !== 'main' || trigger.conclusion !== 'success' ||
       trigger.head_repository?.full_name !== `${owner}/${repo}`) return skip('untrusted or unsuccessful trigger');
   const sha = trigger.head_sha;
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('Invalid triggering commit');
@@ -47,10 +50,10 @@ async function finalizeVersion({ github, context, core }, version, previousTag, 
   const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, {
     ...repository, branch: 'main', head_sha: sha, per_page: 100,
   });
-  for (const [name, path] of REQUIRED_WORKFLOWS) {
+  for (const [name, path] of unified ? UNIFIED_WORKFLOWS : REQUIRED_WORKFLOWS) {
     const matching = runs.filter(run => run.name === name && run.path === path &&
       run.head_sha === sha && run.head_branch === 'main' &&
-      TRUSTED_EVENTS.has(run.event));
+      (!unified || run.head_repository?.full_name === `${owner}/${repo}`) && events.has(run.event));
     matching.sort((a, b) => b.id - a.id || (b.run_attempt || 1) - (a.run_attempt || 1));
     if (!matching[0] || matching[0].status !== 'completed' || matching[0].conclusion !== 'success') {
       return skip(`${name} has not succeeded on current main`);
@@ -73,14 +76,22 @@ async function finalizeVersion({ github, context, core }, version, previousTag, 
   const tag = `v${version}`;
   const existingTag = await tagTarget(tag);
   if (existingTag && existingTag !== sha) throw new Error('Release tag points elsewhere; refusing to move it');
-  const release = await absentOn404(() => github.rest.repos.getReleaseByTag({ ...repository, tag }));
-  if (release && (!existingTag || release.data.draft || release.data.prerelease)) {
+  const readRelease = () => github.rest.repos.getReleaseByTag({ ...repository, tag });
+  const matches = ({ data }) => {
+    if (data.draft || data.prerelease) return false;
+    if (!unified) return true;
+    return data.tag_name === tag && data.published_at &&
+      data.body?.replace(/\r\n/g, '\n').trim() === notes.replace(/\r\n/g, '\n');
+  };
+  const release = await absentOn404(readRelease);
+  if (release && (!existingTag || !matches(release))) {
     throw new Error('Existing release is inconsistent, a draft, or a prerelease');
   }
   if (!existingTag) {
     await assertMain();
     await github.rest.git.createRef({ ...repository, ref: `refs/tags/${tag}`, sha });
   }
+  if (unified && await tagTarget(tag) !== sha) throw new Error('Published tag does not match validated source');
   if (!release) {
     await assertMain();
     await github.rest.repos.createRelease({
@@ -88,6 +99,7 @@ async function finalizeVersion({ github, context, core }, version, previousTag, 
       name: `Sovereign Conquest ${version}`, body: notes, draft: false, prerelease: false,
     });
   }
+  if (unified && !matches(await readRelease())) throw new Error('Published release notes could not be verified');
   return { version: version, sha };
 }
 
