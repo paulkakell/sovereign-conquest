@@ -1,11 +1,18 @@
 (() => {
+  "use strict";
+  const { getToken, setToken, request } = window.SCClient;
+  const { parseCommandLine, needsPreview, requestId } = window.SCCommands;
   const $ = (id) => document.getElementById(id);
   const show = (el, on = true) => {
     if (!el) return;
     el.style.display = on ? "" : "none";
   };
 
-  let token = localStorage.getItem("token") || "";
+  let token = getToken();
+  let session = new AbortController();
+  let turnInFlight = false;
+  let stateGeneration = 0;
+  const review = $("commandReview");
   let currentPlayer = null;
   let currentSector = null;
   let unreadTimer = null;
@@ -43,8 +50,7 @@
   const refreshBtn = $("refreshBtn");
   const logoutBtn = $("logoutBtn");
 
-  const discCount = $("discCount");
-  const playerCount = $("playerCount");
+  const flight = window.createFlightControls({ apiFetch, submit });
   const corpInfo = $("corpInfo");
   const planetInfo = $("planetInfo");
 
@@ -107,14 +113,6 @@
     authMsg.textContent = "";
   }
 
-  function escapeHtml(s) {
-    return (s || "")
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;")
-      .replaceAll('"', "&quot;");
-  }
-
   function fmtTime(ts) {
     if (!ts) return "";
     try {
@@ -125,38 +123,33 @@
   }
 
   async function apiFetch(path, opts = {}) {
-    const headers = opts.headers ? { ...opts.headers } : {};
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-
-    let body = opts.body;
-    if (opts.json !== undefined) {
-      headers["Content-Type"] = "application/json";
-      body = JSON.stringify(opts.json);
-    }
-
-    const res = await fetch(path, {
-      method: opts.method || "GET",
-      headers,
-      body,
-    });
-
-    const ct = res.headers.get("content-type") || "";
-    const isJSON = ct.includes("application/json");
-    const data = isJSON ? await res.json() : await res.text();
-
-    if (!res.ok) {
-      const msg = isJSON ? (data?.error || JSON.stringify(data)) : data;
-      const err = new Error(msg || `HTTP ${res.status}`);
-      err.status = res.status;
-      err.data = data;
-      if (token && (data?.code === "session_revoked" || data?.code === "account_suspended" || data?.code === "account_banned")) {
+    const active = session;
+    try {
+      const data = await request(path, { ...opts, signal: active.signal }, token);
+      active.signal.throwIfAborted();
+      return data;
+    } catch (error) {
+      if (active !== session) throw new Error("Session ended.");
+      if (token && error.data?.code === "password_change_required") {
+        showPasswordChange();
+      } else if (token && (["account_suspended", "account_banned", "session_revoked"].includes(error.data?.code)
+        || (error.status === 401 && path !== "/api/change_password"))) {
         logout();
-        authMsg.textContent = msg;
+        authMsg.textContent = error.message;
       }
-      throw err;
+      throw error;
     }
+  }
 
-    return data;
+  function showPasswordChange() {
+    stopUnreadPolling();
+    showAuthUI();
+    show(loginPanel, false);
+    show(registerPanel, false);
+    show(auth.querySelector(".tabs"), false);
+    show(pwChangePanel);
+    authMsg.textContent = "Change your password before continuing.";
+    $("oldPass").focus();
   }
 
   async function loadVersion() {
@@ -182,6 +175,7 @@
 
   function setPage(page) {
     activePage = page;
+    show($("flightBtn"), page !== "game");
     show(pageGame, page === "game");
     show(pageMessages, page === "messages");
     show(pageAdminMap, page === "adminMap");
@@ -245,9 +239,6 @@
     cargo.textContent = `${(p.cargo_ore ?? 0) + (p.cargo_organics ?? 0) + (p.cargo_equipment ?? 0)}`;
     cargoCap.textContent = String(p.cargo_max ?? 0);
 
-    // Optional status placeholders
-    discCount.textContent = "-";
-    playerCount.textContent = "-";
     corpInfo.textContent = p.corp_name ? `${p.corp_name} (${p.corp_role || ""})` : "-";
 
     // Admin-only UI
@@ -275,7 +266,7 @@
 
     if (s.planet) {
       const owner = s.planet.owner || "(unowned)";
-      lines.push(`Planet: ${s.planet.name} | Owner: ${owner} | Citadel: ${s.planet.citadel_level}`);
+      lines.push(`Planet: ${s.planet.name} | Owner: ${owner} | Citadel: ${s.planet.citadel_level ?? 0}`);
       planetInfo.textContent = `${s.planet.name} (${owner})`;
     } else {
       lines.push("Planet: (none)");
@@ -289,6 +280,7 @@
 
     // Event
     renderEvent(s.event);
+    flight.update(currentPlayer, s);
   }
 
   function renderPort(p) {
@@ -317,24 +309,35 @@
     eventDetails.textContent = lines.join("\n");
   }
 
-  function appendLogs(logs) {
-    if (!Array.isArray(logs)) return;
-    for (const l of logs) {
+  function renderLogs(logs) {
+    // Both state and commands return the entire recent history, newest first.
+    // Replacing it prevents duplicates without retaining unbounded history.
+    const entries = document.createDocumentFragment();
+    for (const entry of logs || []) {
       const div = document.createElement("div");
-      div.className = `logline kind-${(l.kind || "").toLowerCase()}`;
-      div.textContent = `[${l.kind}] ${l.msg}`;
-      logBox.prepend(div);
+      div.className = "logline";
+      div.textContent = `[${entry.kind}] ${entry.msg}`;
+      entries.append(div);
     }
+    logBox.replaceChildren(entries);
+  }
+
+  function render(data) {
+    if (data.state?.must_change_password) {
+      showPasswordChange();
+      return false;
+    }
+    if (data.state) renderPlayer(data.state);
+    if (data.sector) renderSector(data.sector);
+    renderLogs(data.logs);
+    return true;
   }
 
   async function refreshState() {
+    const generation = ++stateGeneration;
     const data = await apiFetch("/api/state");
-    if (data?.state) renderPlayer(data.state);
-    if (data?.sector) renderSector(data.sector);
-    if (Array.isArray(data?.logs)) {
-      logBox.innerHTML = "";
-      appendLogs(data.logs);
-    }
+    if (generation !== stateGeneration) return false;
+    return render(data);
   }
 
   async function refreshHelp() {
@@ -348,87 +351,102 @@
     }
   }
 
-  function parseCommandLine(line) {
-    const raw = (line || "").trim();
-    if (!raw) return null;
-
-    const parts = raw.split(/\s+/);
-    const type = (parts[0] || "").toUpperCase();
-
-    if (type === "SCAN") return { type: "SCAN" };
-
-    if (type === "MOVE") {
-      const to = Number(parts[1]);
-      if (!Number.isFinite(to)) return null;
-      return { type: "MOVE", to };
-    }
-
-    if (type === "TRADE") {
-      const action = (parts[1] || "").toUpperCase();
-      const commodity = (parts[2] || "").toUpperCase();
-      const qty = Number(parts[3]);
-      if (!action || !commodity || !Number.isFinite(qty)) return null;
-      return { type: "TRADE", action, commodity, quantity: qty };
-    }
-
-    if (type === "PLANET") {
-      const action = (parts[1] || "INFO").toUpperCase();
-      const name = parts.slice(2).join(" ");
-      return { type: "PLANET", action, name };
-    }
-
-    if (type === "CORP") {
-      const action = (parts[1] || "INFO").toUpperCase();
-      const name = parts.slice(2).join(" ");
-      return { type: "CORP", action, name, text: parts.slice(2).join(" ") };
-    }
-
-    if (type === "MINE") {
-      const action = (parts[1] || "INFO").toUpperCase();
-      const qty = parts[2] ? Number(parts[2]) : 0;
-      return { type: "MINE", action, quantity: Number.isFinite(qty) ? qty : 0 };
-    }
-
-    if (type === "SHIPYARD") {
-      const action = (parts[1] || "").toUpperCase();
-      const name = (parts[2] || "").toUpperCase();
-      return { type: "SHIPYARD", action, name };
-    }
-
-    if (type === "HELP") return { type: "HELP" };
-    if (type === "RANKINGS") return { type: "RANKINGS" };
-    if (type === "SEASON") return { type: "SEASON" };
-    if (type === "MARKET") return { type: "MARKET" };
-    if (type === "ROUTE") return { type: "ROUTE" };
-    if (type === "EVENTS") return { type: "EVENTS" };
-
-    return null;
+  function confirmOrder(title, message, cost, risk, label) {
+    $("reviewHeading").textContent = title;
+    $("reviewSummary").textContent = message;
+    $("reviewCost").textContent = cost;
+    $("reviewRisk").textContent = risk;
+    $("confirmCommand").textContent = label;
+    review.returnValue = "cancel";
+    review.showModal();
+    return new Promise(resolve => {
+      review.addEventListener("close", () => resolve(review.returnValue === "submit"), { once: true });
+    });
   }
 
-  async function sendCommand() {
-    cmdMsg.textContent = "";
-    const cmd = parseCommandLine(commandInput.value);
-    if (!cmd) {
-      cmdMsg.textContent = "Invalid command.";
-      return;
-    }
+  $("confirmCommand").addEventListener("click", () => review.close("submit"));
+  $("cancelCommand").addEventListener("click", () => review.close("cancel"));
 
+  async function submit(command, status = cmdMsg) {
+    if (turnInFlight || !currentPlayer) return;
+    const active = session;
+    turnInFlight = true;
+    refreshBtn.disabled = true;
+    sendCmdBtn.disabled = true;
+    status.classList.remove("bad");
+    status.textContent = "Checking command…";
+    const order = { ...command, season_id: currentPlayer.season_id, request_id: requestId() };
     try {
-      const resp = await apiFetch("/api/command", { method: "POST", json: cmd });
-      if (resp?.message) {
-        cmdMsg.textContent = resp.message;
+      if (needsPreview(order)) {
+        const quote = await apiFetch("/api/preview", { method: "POST", json: order });
+        if (!quote.ok || !quote.quote) {
+          status.classList.add("bad");
+          status.textContent = quote.message || "Preview unavailable. Refresh and try again.";
+          return;
+        }
+        order.quote = quote.quote;
+        const transfer = order.type === "PLANET" && order.action === "TRANSFER";
+        const cost = `Turns used: ${quote.turns} · Credits: ${quote.credits > 0 ? "+" : ""}${quote.credits}`;
+        const risk = transfer ? "You will lose personal control of the planet and its stored cargo." : quote.risk;
+        const confirmed = await confirmOrder("Review command", quote.message, cost, risk || "", transfer ? "Transfer ownership" : "Confirm");
+        if (session !== active) return;
+        if (!confirmed) {
+          status.textContent = "Cancelled. No action taken.";
+          return;
+        }
       }
-      if (resp?.state) renderPlayer(resp.state);
-      if (resp?.sector) renderSector(resp.sector);
-      if (Array.isArray(resp?.logs)) {
-        appendLogs(resp.logs);
+      // Retry the same body only on an uncertain response, always with the
+      // original actor, season, quote and receipt ID. Never replay a rejection.
+      let response;
+      let retried = false;
+      while (session === active) {
+        try {
+          response = await apiFetch("/api/command", { method: "POST", json: order });
+          break;
+        } catch (error) {
+          if (session !== active || (error.status && error.status < 500)) throw error;
+          const retry = await confirmOrder("Response interrupted", "The server may have completed this action.",
+            "Retry uses the same command receipt.", "If you cancel, refresh your state before placing another order.", "Retry");
+          if (!retry) {
+            status.textContent = "Result unknown. Refresh to verify your state.";
+            return;
+          }
+          retried = true;
+        }
       }
+      if (session !== active) return;
+      ++stateGeneration;
+      if (retried) await refreshState();
+      else if (response.state) render(response);
+      status.classList.toggle("bad", !response.ok);
+      status.textContent = response.message || response.error || "Command completed.";
+      if (response.ok && order.type === "CORP" && order.action === "SAY") $("corpArg").value = "";
+      if (response.ok && order.type === "PLANET" && order.action === "TRANSFER") $("transferName").value = "";
       refreshUnreadCount();
-    } catch (e) {
-      cmdMsg.textContent = e.message || "Command failed";
-      if (e.status === 401) {
-        logout();
+    } catch (error) {
+      if (session !== active) return;
+      status.classList.add("bad");
+      status.textContent = error.message || "Command failed.";
+      if (error.status === 409) {
+        try { await refreshState(); }
+        catch { status.textContent += " Refresh your state before trying again."; }
       }
+    } finally {
+      if (session === active) {
+        refreshBtn.disabled = false;
+        sendCmdBtn.disabled = false;
+        turnInFlight = false;
+      }
+    }
+  }
+
+  function sendCommand() {
+    try {
+      const cmd = parseCommandLine(commandInput.value, currentSector?.id);
+      return submit(cmd);
+    } catch (error) {
+      cmdMsg.classList.add("bad");
+      cmdMsg.textContent = error.message;
     }
   }
 
@@ -462,7 +480,6 @@
       }
     } catch (e) {
       dmInbox.textContent = e.message || "Failed to load inbox";
-      if (e.status === 401) logout();
     }
   }
 
@@ -474,7 +491,6 @@
       renderMessageList(dmSent, msgs, "sent");
     } catch (e) {
       dmSent.textContent = e.message || "Failed to load sent";
-      if (e.status === 401) logout();
     }
   }
 
@@ -508,30 +524,49 @@
       return;
     }
 
-    container.innerHTML = "";
+    container.replaceChildren();
     for (const m of messages) {
       const item = document.createElement("div");
       item.className = "msgitem" + (!m.read_at && mode === "inbox" ? " unread" : "");
 
       const meta = document.createElement("div");
       meta.className = "msgmeta";
-      meta.innerHTML =
-        `<span><strong>${escapeHtml(m.subject || "(no subject)")}</strong></span>` +
-        `<span class="small">${escapeHtml(m.kind || "")}</span>` +
-        `<span class="small">${escapeHtml(m.from)} → ${escapeHtml(m.to)}</span>` +
-        `<span class="small">${escapeHtml(fmtTime(m.created_at))}</span>` +
-        (m.read_at ? `<span class="small">Read</span>` : mode === "inbox" ? `<span class="small">Unread</span>` : "");
+      const subject = document.createElement("strong");
+      subject.textContent = m.subject || "(no subject)";
+      meta.append(subject);
+      for (const text of [m.kind, `${m.from} → ${m.to}`, fmtTime(m.created_at), m.read_at ? "Read" : mode === "inbox" ? "Unread" : ""]) {
+        if (!text) continue;
+        const detail = document.createElement("span");
+        detail.className = "small";
+        detail.textContent = text;
+        meta.append(detail);
+      }
 
       const body = document.createElement("div");
       body.className = "pre";
       body.textContent = m.body || "";
 
       const att = document.createElement("div");
-      if (Array.isArray(m.attachments) && m.attachments.length > 0) {
-        const links = m.attachments
-          .map((a) => `<a href="/api/messages/attachments/${a.id}" target="_blank">${escapeHtml(a.filename)}</a>`)
-          .join(" | ");
-        att.innerHTML = `<div class="muted">Attachments: ${links}</div>`;
+      for (const file of m.attachments || []) {
+        if (!Number.isSafeInteger(file.id) || file.id < 1) continue;
+        const download = document.createElement("button");
+        download.className = "ghost";
+        download.textContent = file.filename || "Attachment";
+        download.addEventListener("click", async () => {
+          try {
+            const blob = await apiFetch(`/api/messages/attachments/${file.id}`, { download: true });
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(blob);
+            link.download = download.textContent;
+            document.body.append(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+          } catch (error) {
+            alert(error.message);
+          }
+        });
+        att.append(download);
       }
 
       const actions = document.createElement("div");
@@ -581,11 +616,11 @@
       // Only allow reply from inbox; for sent we allow delete.
       if (mode === "inbox") actions.appendChild(replyBtn);
       actions.appendChild(delBtn);
-      actions.appendChild(reportBtn);
+      if (mode === "inbox") actions.appendChild(reportBtn);
 
       item.appendChild(meta);
       item.appendChild(body);
-      if (att.innerHTML) item.appendChild(att);
+      if (att.childElementCount) item.appendChild(att);
       item.appendChild(actions);
 
       container.appendChild(item);
@@ -632,7 +667,6 @@
       await refreshUnreadCount();
     } catch (e2) {
       msgSendStatus.textContent = e2.message || "Send failed";
-      if (e2.status === 401) logout();
     }
   }
 
@@ -644,47 +678,60 @@
       adminMapPre.textContent = data?.map || "(empty)";
     } catch (e) {
       adminMapMsg.textContent = e.message || "Failed to load map";
-      if (e.status === 401) logout();
     }
   }
 
-  async function login(username, password) {
+  async function authenticate(path, username, password) {
     authMsg.textContent = "";
-    const data = await apiFetch("/api/login", { method: "POST", json: { username, password } });
-    if (!data?.token) throw new Error("missing token");
+    const data = await apiFetch(path, { method: "POST", json: { username, password } });
+    if (!data?.token) throw new Error("Login failed. Please try again.");
+    setToken(data.token);
     token = data.token;
-    localStorage.setItem("token", token);
-
-    // Force state load.
-    await enterGame();
+    $("loginPass").value = "";
+    $("regPass").value = "";
+    await enterGame(data);
   }
 
-  async function register(username, password) {
-    authMsg.textContent = "";
-    await apiFetch("/api/register", { method: "POST", json: { username, password } });
-    await login(username, password);
-  }
-
-  async function enterGame() {
-    showGameUI();
+  async function enterGame(data) {
+    const ready = data?.state && data.sector ? render(data) : await refreshState();
+    if (!ready) return;
     setPage("game");
-
-    await refreshHelp();
-    await refreshState();
-
+    showGameUI();
     startUnreadPolling();
+    await refreshHelp();
   }
 
-  function logout() {
+  function logout(clearStorage = true) {
+    session.abort();
+    session = new AbortController();
+    if (review.open) review.close("cancel");
+    ++stateGeneration;
+    turnInFlight = false;
+    refreshBtn.disabled = sendCmdBtn.disabled = false;
     token = "";
-    localStorage.removeItem("token");
+    if (clearStorage) setToken("");
     stopUnreadPolling();
     showAuthUI();
+    show(auth.querySelector(".tabs"));
     setAuthTab("login");
-    currentPlayer = null;
+    currentPlayer = currentSector = null;
     userManager.clear();
+    flight.reset();
+    $("pwChangeForm").reset();
+    sendMsgForm.reset();
+    setReplyContext(null);
+    commandInput.value = "";
+    for (const el of [dmInbox, dmSent, logBox, adminMapPre, cmdMsg, msgSendStatus]) el.replaceChildren();
+    updateBadge(0);
     show(adminUsersBtn, false);
+    show(adminMapBtn, false);
   }
+
+  window.addEventListener("storage", event => {
+    if ((event.key === "sovereign_token" || event.key === null) && token && getToken() !== token) logout(false);
+  });
+  $("flightBtn").addEventListener("click", () => setPage("game"));
+  $("cancelPassword").addEventListener("click", () => logout());
 
   // Event wiring
   tabLogin.addEventListener("click", () => setAuthTab("login"));
@@ -693,7 +740,7 @@
   $("loginForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
-      await login($("loginUser").value, $("loginPass").value);
+      await authenticate("/api/login", $("loginUser").value, $("loginPass").value);
     } catch (err) {
       authMsg.textContent = err.message || "Login failed";
     }
@@ -702,7 +749,7 @@
   $("registerForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
-      await register($("regUser").value, $("regPass").value);
+      await authenticate("/api/register", $("regUser").value, $("regPass").value);
     } catch (err) {
       authMsg.textContent = err.message || "Register failed";
     }
@@ -715,12 +762,15 @@
         method: "POST",
         json: { old_password: $("oldPass").value, new_password: $("newPass").value },
       });
-      if (data.token) {
-        token = data.token;
-        localStorage.setItem("token", token);
+      if (!data.token) {
+        logout();
+        authMsg.textContent = "Password updated. Sign in again.";
+        return;
       }
-      authMsg.textContent = "Password updated.";
-      setAuthTab("login");
+      setToken(data.token);
+      token = data.token;
+      $("pwChangeForm").reset();
+      await enterGame();
     } catch (err) {
       authMsg.textContent = err.message || "Password change failed";
     }
@@ -731,7 +781,7 @@
       await refreshState();
       refreshUnreadCount();
     } catch (e) {
-      if (e.status === 401) logout();
+      if (token) cmdMsg.textContent = e.message;
     }
   });
 
@@ -797,8 +847,9 @@
     if (!token) return;
     try {
       await enterGame();
-    } catch {
-      logout();
+    } catch (error) {
+      if (token) logout();
+      authMsg.textContent = error.message;
     }
   })();
 })();

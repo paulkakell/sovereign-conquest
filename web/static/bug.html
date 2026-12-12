@@ -4,24 +4,24 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Report A Bug - Sovereign Conquest</title>
-  <link rel="stylesheet" href="/style.css?v=01.07.01">
+  <link rel="stylesheet" href="/style.css?v=01.09.00">
 </head>
 <body>
   <div class="wrap">
     <header class="header">
       <div class="title">Report A Bug</div>
-      <div class="subtitle" id="bugVersion">v01.07.01</div>
+      <div class="subtitle" id="bugVersion">v01.09.00</div>
     </header>
     <section class="panel">
       <div class="card">
         <h3>Bug report</h3>
         <div class="muted">This sends a message, with optional attachments, to the administrator account through in-game messaging.</div>
         <form id="bugForm" class="bugForm">
-          <label>Title</label>
+          <label for="bugSubject">Title</label>
           <input id="bugSubject" maxlength="120" required placeholder="Short summary">
-          <label>Description</label>
+          <label for="bugBody">Description</label>
           <textarea id="bugBody" rows="10" maxlength="8000" required placeholder="What happened? What did you expect? Steps to reproduce?"></textarea>
-          <label>Attachments (optional)</label>
+          <label for="bugFiles">Attachments (optional)</label>
           <div class="muted">Up to 5 files, 5 MiB each, 25 MiB total.</div>
           <input id="bugFiles" type="file" multiple>
           <button type="submit">Send bug report</button>
@@ -31,6 +31,7 @@
       </div>
     </section>
   </div>
-  <script src="/bug.js?v=01.07.01"></script>
+  <script src="/api.js?v=01.09.00"></script>
+  <script src="/bug.js?v=01.09.00"></script>
 </body>
 </html>

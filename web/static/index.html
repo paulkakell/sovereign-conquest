@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Sovereign Conquest</title>
-  <link rel="stylesheet" href="/style.css?v=01.07.01" />
+  <link rel="stylesheet" href="/style.css?v=01.09.00" />
 </head>
 <body>
   <div class="wrap">
@@ -55,10 +55,11 @@
             <input id="newPass" type="password" autocomplete="new-password" required />
           </label>
           <button type="submit">Update Password</button>
+          <button type="button" id="cancelPassword" class="ghost">Sign out</button>
         </form>
       </div>
 
-      <div id="authMsg" class="msg"></div>
+      <div id="authMsg" class="msg" role="status"></div>
     </section>
 
     <section id="game" style="display:none">
@@ -75,13 +76,16 @@
           <div class="kv"><span class="k">Cargo</span><span class="v" id="cargo"></span></div>
           <div class="kv"><span class="k">Cap</span><span class="v" id="cargoCap"></span></div>
 
-          <button class="ghost" id="messagesNavBtn" title="Messages">
-            🔔 Messages <span id="msgBadge" class="badge" style="display:none">0</span>
-          </button>
-          <button class="ghost" id="adminMapBtn" title="Admin universe map" style="display:none">🗺 Map</button>
-          <button class="ghost" id="adminUsersBtn" style="display:none">User Management</button>
-          <button class="ghost" id="refreshBtn" title="Refresh State">Refresh</button>
-          <button class="ghost" id="logoutBtn">Logout</button>
+          <div class="button-row">
+            <button class="ghost" id="flightBtn" style="display:none">Back to flight</button>
+            <button class="ghost" id="messagesNavBtn" title="Messages">
+              🔔 Messages <span id="msgBadge" class="badge" style="display:none">0</span>
+            </button>
+            <button class="ghost" id="adminMapBtn" title="Admin universe map" style="display:none">Admin map</button>
+            <button class="ghost" id="adminUsersBtn" style="display:none">User Management</button>
+            <button class="ghost" id="refreshBtn" title="Refresh State">Refresh</button>
+            <button class="ghost" id="logoutBtn">Logout</button>
+          </div>
         </div>
       </header>
 
@@ -89,15 +93,149 @@
         <div class="card cmd">
           <h2>Command</h2>
           <div class="cmdline">
-            <input id="commandInput" placeholder="SCAN | MOVE 2 | TRADE BUY ORE 10 | PLANET INFO | MINE DEPLOY 10 | SHIPYARD" />
+            <input id="commandInput" aria-label="Command" autocomplete="off" placeholder="SCAN | MOVE 2 | TRADE BUY ORE 10 | PLANET INFO | MINE DEPLOY 10 | SHIPYARD" />
             <button id="sendCmdBtn">Send</button>
           </div>
-          <div id="cmdMsg" class="msg"></div>
+          <div id="cmdMsg" class="msg" role="status"></div>
           <details class="help">
             <summary>Help</summary>
             <div id="helpText" class="pre"></div>
           </details>
         </div>
+
+        <section class="card tools" aria-label="Flight controls">
+          <nav id="toolNav" aria-label="Actions">
+            <button type="button" data-panel="travelPanel" aria-pressed="true">Travel</button>
+            <button type="button" data-panel="tradePanel" aria-pressed="false">Trade</button>
+            <button type="button" data-panel="planetPanel" aria-pressed="false">Planet</button>
+            <button type="button" data-panel="shipPanel" aria-pressed="false">Shipyard</button>
+            <button type="button" data-panel="mapPanel" aria-pressed="false">My map</button>
+            <button type="button" data-panel="intelPanel" aria-pressed="false">Intel</button>
+            <button type="button" data-panel="corpPanel" aria-pressed="false">Corporation</button>
+          </nav>
+
+          <section id="travelPanel" class="tool">
+            <h3>Local warps</h3>
+            <div class="flight-line">
+              <button id="scanBtn" type="button">Scan sector</button>
+              <span class="muted">Preview move</span>
+              <div class="warp-options" id="warpOptions"></div>
+            </div>
+          </section>
+
+          <section id="tradePanel" class="tool" hidden>
+            <h3>Port exchange</h3>
+            <p id="cargoSummary"></p>
+            <form class="flight-line" id="tradeForm">
+              <label>Action<select id="tradeAction"><option value="BUY">Buy from port</option><option value="SELL">Sell to port</option></select></label>
+              <label>Commodity<select id="tradeItem" class="commodities"></select></label>
+              <label>Units<input type="number" id="tradeQty" min="1" max="1000000" required value="1"></label>
+              <button>Preview trade</button>
+              <button type="button" id="routeBtn" class="ghost">Find routes</button>
+            </form>
+            <p id="marketHint" class="muted"></p>
+          </section>
+
+          <section id="planetPanel" class="tool" hidden>
+            <h3>Planet operations</h3>
+            <p id="planetSummary"></p>
+            <form id="planetForm" class="flight-line">
+              <label>Action<select id="planetAction">
+                <option value="INFO">Inspect planet</option>
+                <option value="COLONIZE">Colonize</option>
+                <option value="LOAD">Load onto ship</option>
+                <option value="UNLOAD">Unload to planet</option>
+                <option value="UPGRADE_CITADEL">Upgrade citadel</option>
+                <option value="TRANSFER">Transfer to corporation</option>
+              </select></label>
+              <label hidden>Planet name (optional)<input id="planetName"></label>
+              <label hidden>Commodity<select id="planetItem" class="commodities"></select></label>
+              <label hidden>Units<input id="planetQty" type="number" min="1" max="1000000" value="1" required></label>
+              <label hidden>Type the corporation name<input id="transferName" required autocomplete="off"></label>
+              <button id="planetSubmit">Inspect</button>
+            </form>
+            <p id="transferWarning" class="warning" hidden></p>
+          </section>
+
+          <section id="shipPanel" class="tool" hidden>
+            <h3>Ship and loadout</h3>
+            <p id="shipSummary"></p>
+            <form class="flight-line" id="shipForm">
+              <label>Action<select id="shipAction"><option value="BUY">Buy ship</option><option value="SELL">Sell ship</option><option value="UPGRADE">Upgrade</option></select></label>
+              <label>Hull<select id="shipName"><option value="SCOUT">Scout · reconnaissance</option><option value="TRADER">Trader · hauling</option><option value="FREIGHTER">Freighter · bulk cargo</option><option value="INTERCEPTOR">Interceptor · patrol</option></select></label>
+              <label hidden>Upgrade<select id="shipUpgrade"><option value="CARGO">Cargo</option><option value="TURNS">Turns</option></select></label>
+              <button>Preview change</button>
+              <button type="button" class="ghost" data-command="SHIPYARD">View prices</button>
+            </form>
+          </section>
+
+          <section id="mapPanel" class="tool" hidden>
+            <h3>Discovered space</h3>
+            <div class="flight-line">
+              <label>Center on sector<select id="mapFocus"></select></label>
+              <button type="button" id="mapHome" class="ghost">My sector</button>
+              <button type="button" id="mapRefresh" class="ghost">Refresh map</button>
+            </div>
+            <p id="mapStatus" role="status"></p>
+            <div class="map-view">
+              <div id="starChart" aria-label="Discovered outbound connections"></div>
+              <div>
+                <div class="pre" id="mapDetail"></div>
+                <div id="mapTravel" class="warp-options"></div>
+                <p class="muted">Select a sector to explore its known outbound warps. Unexplored destinations stay hidden. Use Travel to enter new sectors.</p>
+              </div>
+            </div>
+          </section>
+
+          <section id="intelPanel" class="tool" hidden>
+            <h3>Market intelligence</h3>
+            <div class="flight-line">
+              <button type="button" data-command="INTEL LIST">View scans</button>
+              <button type="button" class="ghost" data-command="MARKET">Market</button>
+              <button type="button" class="ghost" data-command="ROUTE">Trade routes</button>
+            </div>
+            <form class="flight-line" id="intelForm">
+              <label>Sharing<select id="intelAction"><option value="SHARE">Share with corporation</option><option value="REVOKE">Revoke sharing</option></select></label>
+              <label>Scanned sector<input id="intelSector" type="number" min="1" required></label>
+              <button>Update access</button>
+            </form>
+            <p class="muted">Sharing preserves the scan time. Revoking access cannot erase what another pilot has already seen.</p>
+          </section>
+
+          <section id="corpPanel" class="tool" hidden>
+            <h3>Corporation</h3>
+            <div class="flight-line">
+              <button type="button" data-command="CORP INFO">Overview</button>
+              <button type="button" class="ghost" data-command="CORP ROSTER">Roster</button>
+              <button type="button" class="ghost" data-command="CORP INVITES">Invitations</button>
+              <button type="button" class="ghost" data-command="CORP PENDING">Pending</button>
+            </div>
+            <form class="flight-line" id="corpForm">
+              <label>Action<select id="corpAction">
+                <option value="SAY">Chat</option><option value="CREATE">Create</option><option value="JOIN">Join</option><option value="APPLY">Apply</option><option value="CANCEL">Cancel request</option>
+                <option value="DEPOSIT">Deposit</option><option value="WITHDRAW">Withdraw</option>
+                <option value="POLICY">Recruitment</option><option value="INVITE">Invite</option><option value="ACCEPT">Accept applicant</option><option value="REJECT">Reject applicant</option>
+                <option value="REVOKE">Revoke invitation</option><option value="ROLE">Assign role</option><option value="KICK">Remove member</option><option value="LEAVE">Leave</option>
+              </select></label>
+              <label><span id="corpLabel">Message</span><input id="corpArg" required autocomplete="off"></label>
+              <label hidden>Role<select id="corpRole"><option>MEMBER</option><option>OFFICER</option><option>LEADER</option></select></label>
+              <label hidden>Recruitment<select id="corpPolicy"><option>OPEN</option><option>APPLICATION</option><option>INVITE</option></select></label>
+              <button id="corpSubmit">Send message</button>
+            </form>
+          </section>
+          <div id="actionStatus" class="msg" role="status"></div>
+        </section>
+
+        <dialog id="commandReview" class="card" aria-labelledby="reviewHeading">
+          <h2 id="reviewHeading">Review command</h2>
+          <div id="reviewSummary" class="pre"></div>
+          <p id="reviewCost"></p>
+          <p id="reviewRisk" class="warning"></p>
+          <div class="actions">
+            <button id="confirmCommand" type="button">Confirm</button>
+            <button id="cancelCommand" type="button" class="ghost" autofocus>Cancel</button>
+          </div>
+        </dialog>
 
         <div class="grid2">
           <section class="card" id="status">
@@ -105,7 +243,7 @@
             <div class="cols">
               <div>
                 <div><span class="muted">Discovered:</span> <span id="discCount">0</span></div>
-                <div><span class="muted">Players:</span> <span id="playerCount">0</span></div>
+                <div><span class="muted">Ship:</span> <span id="shipType"></span></div>
                 <div><span class="muted">Your Corp:</span> <span id="corpInfo">-</span></div>
               </div>
               <div>
@@ -251,12 +389,14 @@
     </section>
 
     <footer class="foot muted">
-      <small>v<span id="ver">01.07.01</span> | <a href="/bug.html" target="_blank" rel="noopener">Report A Bug</a></small>
+      <small>v<span id="ver">01.09.00</span> | <a href="/bug.html" target="_blank" rel="noopener">Report A Bug</a></small>
     </footer>
   </div>
 
-  <script src="/compat-010601.js?v=01.07.01"></script>
-  <script src="/admin-users.js?v=01.07.01"></script>
-  <script src="/app.js?v=01.07.01"></script>
+  <script src="/api.js?v=01.09.00"></script>
+  <script src="/commands.js?v=01.09.00"></script>
+  <script src="/flight.js?v=01.09.00"></script>
+  <script src="/admin-users.js?v=01.09.00"></script>
+  <script src="/app.js?v=01.09.00"></script>
 </body>
 </html>

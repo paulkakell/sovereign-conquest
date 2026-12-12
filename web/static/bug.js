@@ -1,8 +1,4 @@
-const tokenKey = "sovereign_token";
-
-function getToken() {
-  return localStorage.getItem(tokenKey) || "";
-}
+const { getToken, request } = window.SCClient;
 
 function setMsg(el, text, bad=false) {
   el.textContent = text;
@@ -20,17 +16,7 @@ async function submitBugReport(subject, body, files) {
     fd.append("attachments", f, f.name);
   }
 
-  const res = await fetch("/api/bug_report", {
-    method: "POST",
-    headers: { "Authorization": "Bearer " + token },
-    body: fd,
-  });
-  let data = {};
-  try { data = await res.json(); } catch (_) {}
-  if (!res.ok) {
-    throw new Error((data && (data.error || data.message)) ? (data.error || data.message) : "Request failed");
-  }
-  return data;
+  return request("/api/bug_report", { method: "POST", body: fd }, token);
 }
 
 document.addEventListener("DOMContentLoaded", () => {

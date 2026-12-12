@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestCompatibilityAssetsAreShipped(t *testing.T) {
+func TestVersionedPlayerAssetsAreShipped(t *testing.T) {
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("runtime.Caller failed")
@@ -24,16 +24,13 @@ func TestCompatibilityAssetsAreShipped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read bug.html: %v", err)
 	}
-	compat, err := os.ReadFile(filepath.Join(root, "web", "static", "compat-010601.js"))
-	if err != nil {
-		t.Fatalf("read compatibility script: %v", err)
-	}
-
 	shell := string(index)
 	bug := string(bugPage)
-	client := string(compat)
 	for _, required := range []string{
-		`/compat-010601.js?v=` + version + `"`,
+		`/api.js?v=` + version + `"`,
+		`/commands.js?v=` + version + `"`,
+		`/flight.js?v=` + version + `"`,
+		`id="commandReview"`, `id="starChart"`, `id="transferName"`,
 		`/app.js?v=` + version + `"`,
 		`/admin-users.js?v=` + version + `"`,
 		`/style.css?v=` + version + `"`,
@@ -44,16 +41,19 @@ func TestCompatibilityAssetsAreShipped(t *testing.T) {
 			t.Fatalf("index.html missing %q", required)
 		}
 	}
-	for _, required := range []string{
-		"correctedCommandPayload",
-		"normalizePayload",
-		"showPasswordChange",
-	} {
-		if !strings.Contains(client, required) {
-			t.Fatalf("compatibility script missing %q", required)
+	for _, asset := range []string{"api.js", "commands.js", "flight.js", "app.js", "admin-users.js", "bug.js"} {
+		contents, err := os.ReadFile(filepath.Join(root, "web", "static", asset))
+		if err != nil {
+			t.Fatalf("read player script %s: %v", asset, err)
+		}
+		for _, forbidden := range []string{"Storage.prototype", "window.fetch =", "correctedCommandPayload"} {
+			if strings.Contains(string(contents), forbidden) {
+				t.Fatalf("%s reintroduced a global compatibility hook %q", asset, forbidden)
+			}
 		}
 	}
 	for _, required := range []string{
+		`/api.js?v=` + version + `"`,
 		`/bug.js?v=` + version + `"`,
 		`/style.css?v=` + version + `"`,
 		`id="bugVersion">v` + version + `</div>`,
