@@ -77,3 +77,17 @@ func TestTokenAlgorithmAndSessionVersion(t *testing.T) {
 		t.Fatal("alternate algorithm was accepted")
 	}
 }
+
+func TestParseTokenRejectsLineBreaksInSignature(t *testing.T) {
+	key := strings.Repeat("k", 32)
+	signed, err := MintTokenForSession(key, "user", "player", 1, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pos := strings.LastIndexByte(signed, '.') + 2
+	for _, sep := range []string{"\n", "\r", "\r\n"} {
+		if _, err := ParseToken(key, signed[:pos]+sep+signed[pos:]); err == nil {
+			t.Errorf("invalid signature encoding accepted with %q", sep)
+		}
+	}
+}
