@@ -184,7 +184,11 @@ type PortRow struct {
 	EquipmentBasePrice int
 }
 
-func LoadSectorView(ctx context.Context, q gameReader, sectorID int) (SectorView, error) {
+func LoadSectorView(ctx context.Context, q gameReader, sectorID int, viewer ...string) (SectorView, error) {
+	var pid string
+	if len(viewer) == 1 {
+		pid = viewer[0]
+	}
 	var s SectorView
 	if err := q.QueryRow(ctx, "SELECT id, name, is_protectorate, protectorate_fighters FROM sectors WHERE id = $1", sectorID).Scan(&s.ID, &s.Name, &s.IsProtectorate, &s.ProtectorateFighters); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -268,6 +272,7 @@ func LoadSectorView(ctx context.Context, q gameReader, sectorID int) (SectorView
 	var ownerCorpID pgtype.Text
 	var ownerUsername string
 	var ownerCorpName string
+	var storageVisible bool
 	plErr := q.QueryRow(ctx, `
 		SELECT
 			pl.id,
@@ -283,13 +288,16 @@ func LoadSectorView(ctx context.Context, q gameReader, sectorID int) (SectorView
 			pl.storage_organics,
 			pl.storage_equipment,
 			pl.storage_max,
-			pl.citadel_level
+			pl.citadel_level,
+			COALESCE(pl.owner_player_id = $2, false) OR EXISTS (
+				SELECT 1 FROM corp_members m WHERE m.player_id=$2 AND m.corp_id=pl.owner_corp_id
+			)
 		FROM planets pl
 		LEFT JOIN players op ON op.id = pl.owner_player_id
 		LEFT JOIN users u ON u.id = op.user_id
 		LEFT JOIN corporations c ON c.id = pl.owner_corp_id
 		WHERE pl.sector_id = $1
-	`, sectorID).Scan(
+	`, sectorID, pid).Scan(
 		&planet.ID,
 		&planet.Name,
 		&ownerPlayerID,
@@ -304,6 +312,7 @@ func LoadSectorView(ctx context.Context, q gameReader, sectorID int) (SectorView
 		&planet.StorageEquipment,
 		&planet.StorageMax,
 		&planet.CitadelLevel,
+		&storageVisible,
 	)
 	if plErr == nil {
 		if ownerCorpID.Valid && ownerCorpName != "" {
@@ -312,6 +321,9 @@ func LoadSectorView(ctx context.Context, q gameReader, sectorID int) (SectorView
 		} else if ownerPlayerID.Valid && ownerUsername != "" {
 			planet.OwnerType = "PLAYER"
 			planet.Owner = ownerUsername
+		}
+		if !storageVisible {
+			planet.StorageOre, planet.StorageOrganics, planet.StorageEquipment = 0, 0, 0
 		}
 		s.Planet = &planet
 	} else if !errors.Is(plErr, pgx.ErrNoRows) {

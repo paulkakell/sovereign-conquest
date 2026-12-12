@@ -3,7 +3,6 @@ package game
 import (
 	"context"
 	"math/rand"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -15,8 +14,12 @@ func StartEventTickerLeader(ctx context.Context, pool *pgxpool.Pool, tickSeconds
 	if tickSeconds > 0 && tickSeconds < 10 {
 		tickSeconds = 10
 	}
-	rng := rand.New(rand.NewSource(time.Now().UnixNano())) // #nosec G404 -- non-security gameplay events.
 	startScheduledTicker(ctx, "event_generation", pool, eventLeaderLockKey, tickSeconds, func(ctx context.Context, tx pgx.Tx) error {
+		var seed int64
+		if err := tx.QueryRow(ctx, "SELECT next_seed FROM job_health WHERE name='event_generation'").Scan(&seed); err != nil {
+			return err
+		}
+		rng := rand.New(rand.NewSource(seed)) // #nosec G404 -- persisted game draw, never used for authentication.
 		return generateEvents(ctx, tx, rng)
 	})
 }
