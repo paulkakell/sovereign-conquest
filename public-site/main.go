@@ -19,10 +19,10 @@ import (
 	"syscall"
 	"time"
 
-	"sovereignconquest"
+	"sovereignconquest/release"
 )
 
-var version = sovereignconquest.Version()
+var version = release.Version()
 
 const policy = "default-src 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; " +
 	"form-action 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self'; style-src-attr 'none'; " +
