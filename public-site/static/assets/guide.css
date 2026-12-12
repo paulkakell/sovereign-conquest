@@ -1,0 +1,90 @@
+/* Keep a route and the next decision together on narrow screens. */
+.docs .mast .wrap { padding-block: 44px; }
+.docs .mast h1 { font-size: clamp(38px, 4.5vw, 72px); margin-block: 10px 14px; }
+.docs .mast p:not(.eyebrow) { max-width: 550px; color: #dbe4ef; font-size: 17px; }
+.docs .mast .actions { margin-top: 22px; }
+.docs .mast .textlink { padding: 10px; }
+.manual { grid-template-columns: minmax(180px, 24%) minmax(0, 1fr); gap: 7%; padding-top: 44px; }
+.manual aside nav { max-height: calc(100vh - 50px); overflow: auto; }
+.manual aside a:focus-visible { outline-offset: -3px; }
+.chapters { min-width: 0; max-width: 790px; }
+.chapters h3 { margin-top: 27px; font-size: 22px; line-height: 1.25; }
+.chapters h2, .chapters h3 { text-wrap: balance; }
+.chapters a { text-decoration: underline; text-underline-offset: 3px; }
+.chapters li, .terms dd { color: #bdc9d7; }
+.chapters .note { border-left: 2px solid #59e0ba; padding: 12px 18px; background: #10222a; }
+.chapters details { border-block-start: 1px solid var(--line); }
+.chapters summary { cursor: pointer; font-weight: 600; padding-block: 15px; line-height: 1.45; }
+.chapters summary::marker { color: var(--accent); }
+.chapters summary:hover, .chapters details[open] summary { color: #ffac79; }
+.chapters details + a { display: inline-block; margin-top: 14px; }
+.chapters table { width: 100%; border-collapse: collapse; font-size: 15px; margin: 16px 0; text-align: left; font-variant-numeric: tabular-nums; }
+.chapters caption { text-align: left; color: var(--pale); font-size: 14px; margin-bottom: 8px; }
+.chapters td, .chapters th { padding: 10px; border-bottom: 1px solid var(--line); line-height: 1.45; }
+.chapters th { font-weight: 600; }
+.chapters thead { background: var(--panel); }
+.chapters td, .chapters tbody th { color: #c9d7e5; }
+.chapters .steps { padding-left: 28px; }
+.steps li { padding-left: 5px; margin-block: 16px; }
+.steps li::marker { font-weight: 700; }
+.terms > div { display: grid; grid-template-columns: 20% 1fr; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.terms dt { font-weight: 650; }
+.terms dd { margin: 0; overflow-wrap: anywhere; }
+
+.sim { background: var(--panel); border: 1px solid #36495f; border-radius: 10px; overflow: hidden; margin: 20px 0; }
+.sim-bar, .sim-map, .instruments, #choices { display: flex; align-items: center; }
+.sim-bar { justify-content: space-between; padding: 0 22px; font-size: 14px; color: #c8d7e6; }
+.sim-bar span { font-weight: 700; color: #ffab78; text-transform: uppercase; letter-spacing: .12em; font-size: 12px; }
+.sim-bar button { min-height: 44px; text-decoration: underline; text-underline-offset: 3px; }
+.sim-bar button:focus-visible { outline-offset: 0; }
+.sim-map {
+  justify-content: center; gap: 6%; padding: 20px;
+  background: radial-gradient(ellipse at 18% 100%, #193d5580, transparent 70%),
+    radial-gradient(#91b7e444 .8px, transparent 1px) 50% 50% / 21px 21px, #070e18;
+  border-block: 1px solid var(--line);
+}
+.sim-map div { width: 38%; text-align: center; display: grid; gap: 3px; }
+.sim-map strong { font: 700 21px/1.2 Exo,sans-serif; }
+.sim-map span, .instruments dd { font-family: ui-monospace,Consolas,monospace; }
+.sim-map span { color: #c3d6eb; font-size: 14px; }
+.sim-map .warp { font-size: 28px; color: #8ca4c3; }
+.sim-map small { visibility: hidden; color: #63e5bb; font-size: 13px; font-weight: 600; }
+.sim-map .here small { visibility: visible; }
+.sim-map .here strong { color: #63e5bb; }
+.instruments { margin: 0; border-bottom: 1px solid var(--line); padding-block: 10px; text-align: center; }
+.instruments > div { flex: 1; }
+.instruments div + div { border-left: 1px solid #39495e; }
+.instruments dt { color: var(--pale); font-size: 13px; }
+.instruments dd { margin: 0; font-size: 17px; font-weight: 650; }
+.decision { padding: 20px 24px 24px; }
+.decision h3 { margin: 0; }
+.decision p { margin: 10px 0 16px; font-size: 15px; }
+#choices { gap: 12px; flex-wrap: wrap; }
+#choices button { flex: 1 1 190px; min-height: 46px; font-size: 15px; font-weight: 600; padding: 10px; background: #18283b; border: 1px solid #567190; border-radius: 5px; }
+#choices button:hover { border-color: var(--accent); background: #35221d; }
+#hint { color: #ffd3a5; margin: 14px 0 0; }
+#hint:empty { margin: 0; }
+@media (max-width: 860px) {
+  .manual { padding-top: 24px; }
+  .manual aside nav { max-height: none; grid-template-columns: repeat(3, 1fr); margin-bottom: 24px; }
+}
+@media (max-width: 680px) {
+  .docs .mast .wrap { padding-block: 30px; }
+  .docs .mast .actions { gap: 10px; }
+  .docs .mast .btn, .docs .mast .textlink { padding-inline: 10px; min-height: 44px; font-size: 13px; }
+  .docs .mast .textlink { padding-inline: 0; }
+  .manual aside nav { grid-template-columns: repeat(2, 1fr); gap: 3px; }
+  .manual aside a { font-size: 13px; }
+  .chapters { font-size: 15px; }
+  .terms > div { grid-template-columns: 1fr; gap: 4px; }
+  .chapters td, .chapters th { padding: 9px 4px; font-size: 13px; }
+  .chapters td code { font-size: 13px; }
+  .sim-map { padding: 15px 0; gap: 2%; }
+  .sim-map div { width: 42%; }
+  .sim-map strong { font-size: 18px; }
+  .sim-map span, .sim-map small, .instruments dt { font-size: 12px; }
+  .sim-bar { padding: 0 15px; }
+  .decision { padding: 16px; }
+  .decision h3 { font-size: 19px; }
+  #choices { gap: 9px; }
+}
