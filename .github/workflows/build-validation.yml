@@ -82,6 +82,20 @@ jobs:
           vuln-type: os,library
           severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
 
+      - name: Test the standalone non-root web server and security headers
+        run: |
+          set -euo pipefail
+          docker run -d --name sc-web-check --add-host api:127.0.0.1 -p 127.0.0.1:18181:80 sovereign-conquest-web:validation
+          trap 'docker logs sc-web-check; docker rm -f sc-web-check' EXIT
+          test "$(docker exec sc-web-check id -u)" -ne 0
+          for path in index.html bug.html; do
+            curl --retry 8 --retry-connrefused --retry-all-errors --max-time 5 -fsS -D /tmp/web-headers -o /dev/null "http://127.0.0.1:18181/$path"
+            grep -iq '^content-security-policy:' /tmp/web-headers
+            grep -iq '^x-frame-options: DENY' /tmp/web-headers
+            grep -iq '^cache-control: no-store' /tmp/web-headers
+          done
+          trivy image --ignorefile /dev/null --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format json --output container-security/web-trivy.json sovereign-conquest-web:validation
+
       - name: Export SBOMs and enforce container vulnerability policy
         run: |
           trivy convert --format cyclonedx --output container-security/combined-sbom.cdx.json container-security/combined-trivy.json

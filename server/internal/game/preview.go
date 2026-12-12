@@ -193,6 +193,12 @@ func quoteFor(ctx context.Context, tx pgx.Tx, p Player, c CommandRequest) (Comma
 		}
 	case "CORP":
 		switch c.Action {
+		case "INVITE", "ACCEPT", "REJECT", "REVOKE", "POLICY", "KICK", "ROLE":
+			if p.CorpRole != "LEADER" || p.CorpID == "" {
+				return deniedPreview("Only the corporation leader can manage membership and roles.")
+			}
+		}
+		switch c.Action {
 		case "DEPOSIT", "WITHDRAW":
 			if c.Quantity < 1 || p.CorpID == "" {
 				return deniedPreview("Choose a positive amount and join a corporation first.")
