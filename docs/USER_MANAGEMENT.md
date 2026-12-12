@@ -1,4 +1,4 @@
-# User Management (01.07.00)
+# User Management through 01.09.00
 
 Sign in with an administrator account, finish the required password change if
 prompted, then click **User Management**. The button is hidden for other players;
@@ -139,21 +139,14 @@ its disposable PostgreSQL service, not production capacity.
 
 ## Upgrade and rollback
 
-Back up PostgreSQL and record the currently running image digest before upgrading.
-Deploy the verified 01.07.00 image/digest, check readiness, sign in as an admin and
-exercise one disposable account through suspend and restore.
+Follow [MIGRATIONS.md](MIGRATIONS.md). Protect the backup like the live database.
+Check an administrator login and exercise suspension and restoration on a test
+account. Test a previously issued session and verify rejection after suspension.
+Player edits now produce economic entries when tracked assets change. Reconcile
+them with the administration audit before investigating any difference.
 
-The retained `v01.06.13` source and its verified image digest are the rollback
-baseline. **Older binaries do not enforce suspension, banning or session versions.**
-Close public ingress before rolling back. Either fix forward or restore the
-pre-upgrade database backup and rotate JWT_SECRET before reopening. Review all
-moderation decisions made since the backup; rollback must not silently restore
-access for users whose bans are still required.
-
-Additive columns can remain for a binary rollback. If restoring the old schema is
-necessary after preserving/exporting moderation evidence, stop the API and remove
-only the six columns listed above and idx_users_username_id. This discards new
-moderation/session metadata, so keep access closed until a compatible release is
-running or restrictions have been explicitly reconciled. Integration tests check
-legacy-column reads after reversal, reapplication/backfill, and preservation of
-users/player records. This is a maintenance rollback, not a live rolling downgrade.
+To recover 01.07.01, use the matching database backup and verified image digest.
+Keep public access closed while reviewing later bans, suspensions, credential
+changes and game transactions. Reapply necessary restrictions and rotate the
+signing key before reopening if old sessions could become valid again. Do not
+drop moderation columns or edit migration records.

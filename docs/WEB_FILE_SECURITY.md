@@ -45,3 +45,12 @@ node scripts/check-codeql-results.cjs path/to/go.sarif
 Exit 1 indicates a high/critical finding or invalid report. Suppressions and
 unchanged baseline markers do not exempt high findings. A successful CodeQL
 upload alone is not evidence that the scan found no vulnerabilities.
+
+## Standalone web validation in 01.09.00
+
+The optional Nginx image runs under the nginx account. Its health check reads
+the local index. Build validation checks the runtime user, both HTML entry
+points, response security headers and high or critical package findings.
+The standard Compose service continues to use the combined Go image. Browser
+controls construct commands directly and render player text without parsing
+HTML. Server-side permission checks apply independently of control visibility.

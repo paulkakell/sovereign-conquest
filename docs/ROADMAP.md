@@ -1,43 +1,22 @@
-# Sovereign Conquest: Product and implementation roadmap
+# Sovereign Conquest roadmap
 
-- **Document version:** 00.02.01
-- **Revision date:** 2026-09-27
-- **Classification:** Repository integration and traceability correction; documentation only
-- **Application baseline:** 01.06.03
-- **Source assessment commit:** `03625c68a141f649aa87480b13d61527febceff1`
-- **Implementation status:** Planned; importing this document does not complete any implementation packet
+Document 00.03.00, revised December 11, 2026. Application release **01.09.00**.
 
 ## Version and scope
 
-This revision integrates the evaluated roadmap into the repository as the canonical
-planning document. It preserves the accepted design from document 00.01.00 and the
-codebase assessment and implementation plan from document 00.02.00. It adds navigation
-and one packet status table, and corrects the scope, changelog, commit notes and
-rollback instructions for repository maintenance. It introduces no new gameplay plan.
+This revision reconciles the original plan with [PR #49](https://github.com/paulkakell/sovereign-conquest/pull/49)
+and [PR #51](https://github.com/paulkakell/sovereign-conquest/pull/51).
+The tracker below and Section 16 give the current release sequence. The
+original design, historical validation, assessment, provisional versions
+and references in Sections 1 through 15 and 17 through 19 remain available
+for context. The original assessment used application 01.06.03 at
+`03625c68a141f649aa87480b13d61527febceff1`.
 
-Document version 00.02.01 is separate from application version 01.06.03. This is a
-documentation integration, not an application release, implementation milestone or
-deployment. The source assessment and its validation results remain tied to commit
-`03625c68a141f649aa87480b13d61527febceff1`, reviewed on 2026-09-27. They are historical
-evidence from document 00.02.00, not new results for the integration commit.
-
-Use the project's xx.xx.xx format: Release Version.Feature Update.Bug Fix.
-Increase the document feature field for additive roadmap capabilities and reset the
-fix field; increase the fix field for corrections, including this integration;
-increase the release field for a new major baseline and reset the other fields.
-The next additive document revision would be 00.03.00; a correction would be 00.02.02.
-
-Use `roadmap-v00.02.01` if tagging this exact documentation revision. It is the
-intended documentation tag, not a claim that a tag has been created. Game release
-tags must follow the application's actual version history. Record actual integration
-and implementation commit hashes and review links in Git history and the relevant
-pull requests; do not invent them in this document.
-
-Requirement labels SC-R01 through SC-R08, findings F01 through F11, and implementation
-packets SC-I01 through SC-I15 are local roadmap references, not created issue tracker
-tickets. Section 19 separately identifies dependency PRs observed during the source
-assessment. The earlier phase grouping in Section 3 remains product context;
-Section 16 governs execution on the existing codebase.
+The 01.07.02 fixes and 01.08.00 engine milestone are included in the
+cumulative 01.09.00 release. They have no separate release tags.
+See [release evidence](VALIDATION_01.09.00.md) and
+[commit references](COMMIT_NOTES_01.09.00.md). The SC identifiers refer to
+roadmap work. GitHub issues and pull requests use separate numbers.
 
 ## Navigation
 
@@ -50,23 +29,19 @@ Section 16 governs execution on the existing codebase.
 
 ## Implementation tracker
 
-This table is the single packet status register. Every packet starts as **Planned**.
-Change a status only when there is supporting implementation and review evidence;
-link the actual issue or pull request when one exists. Milestone versions and
-acceptance gates remain defined in Section 16. Dependencies below summarize each
-packet's full conditions and do not replace them. SC-I14 has an M5 noncompetitive
-pilot and an M6 scored trial; neither alone completes the whole packet.
+Each delivered row links to the implementation or its operating instructions.
+Later targets may move based on playtesting. See Section 16 for acceptance criteria.
 
 | Packet | Milestone | Dependencies | Status |
 | --- | --- | --- | --- |
-| [SC-I01. Establish a database-backed baseline and ordered migrations](#sc-i01-establish-a-database-backed-baseline-and-ordered-migrations) | M1 | Reviewed application baseline | PostgreSQL fixtures delivered, ordered migrations pending |
-| [SC-I02. Repair the economy, progression, chat, and rejection paths](#sc-i02-repair-the-economy-progression-chat-and-rejection-paths) | M1 | SC-I01 test harness | Economy, XP, chat and transaction regressions delivered in 01.07.01 |
-| [SC-I03. Enforce account revocation and consistent reset/spawn state](#sc-i03-enforce-account-revocation-and-consistent-resetspawn-state) | M1 | SC-I01 | Session revocation delivered in 01.07.00, reset and spawn work pending |
-| [SC-I04. Make release promotion and production configuration trustworthy](#sc-i04-make-release-promotion-and-production-configuration-trustworthy) | M1 | Preceding M1 checks (SC-I01-SC-I03) | Image promotion verified by digest in 01.07.01, configuration work pending |
-| [SC-I05. Add command receipts, economic journals, and typed events](#sc-i05-add-command-receipts-economic-journals-and-typed-events) | M2 | M1 | Planned |
-| [SC-I06. Persist scheduled work and centralize balance rules](#sc-i06-persist-scheduled-work-and-centralize-balance-rules) | M2 | SC-I05; ordered migrations | Four recurring jobs persisted in 01.07.01, balance rules pending |
-| [SC-I07. Consolidate the browser contract, then add structured actions and map](#sc-i07-consolidate-the-browser-contract-then-add-structured-actions-and-map) | M3 | SC-I05; parallel with SC-I06 | Planned |
-| [SC-I08. Extend intel, practical loadouts, and corporation permissions](#sc-i08-extend-intel-practical-loadouts-and-corporation-permissions) | M3 | SC-I05, SC-I06; UI also SC-I07 | Planned |
+| [SC-I01. Establish a database-backed baseline and ordered migrations](#sc-i01-establish-a-database-backed-baseline-and-ordered-migrations) | M1 | Reviewed application baseline | Delivered. Ordered migrations and fixtures, [9c688e5](MIGRATIONS.md) |
+| [SC-I02. Repair the economy, progression, chat, and rejection paths](#sc-i02-repair-the-economy-progression-chat-and-rejection-paths) | M1 | SC-I01 test harness | Delivered. Buyer demand, XP and chat in [#49](VALIDATION_01.07.01.md), transaction checks in [064e180](COMMANDS.md) |
+| [SC-I03. Enforce account revocation and consistent reset/spawn state](#sc-i03-enforce-account-revocation-and-consistent-resetspawn-state) | M1 | SC-I01 | Delivered. Session enforcement in 01.07.00, [resets and spawns](MIGRATIONS.md) in 9c688e5 |
+| [SC-I04. Make release promotion and production configuration trustworthy](#sc-i04-make-release-promotion-and-production-configuration-trustworthy) | M1 | Preceding M1 checks (SC-I01-SC-I03) | Delivered. [TLS, build verification and immutable release tags](CONFIGURATION.md), 738ad77 |
+| [SC-I05. Add command receipts, economic journals, and typed events](#sc-i05-add-command-receipts-economic-journals-and-typed-events) | M2 | M1 | Delivered. [Receipts, events and journals](COMMANDS.md), 064e180 |
+| [SC-I06. Persist scheduled work and centralize balance rules](#sc-i06-persist-scheduled-work-and-centralize-balance-rules) | M2 | SC-I05; ordered migrations | Delivered. [Turn rules](INTELLIGENCE.md) and [job status](OPERATIONS.md), 0175746 and 064e180 |
+| [SC-I07. Consolidate the browser contract, then add structured actions and map](#sc-i07-consolidate-the-browser-contract-then-add-structured-actions-and-map) | M3 | SC-I05; parallel with SC-I06 | Delivered. [Map, controls and previews](PLAYER_GUIDE.md), d27b089 and 0548c6a |
+| [SC-I08. Extend intel, practical loadouts, and corporation permissions](#sc-i08-extend-intel-practical-loadouts-and-corporation-permissions) | M3 | SC-I05, SC-I06; UI also SC-I07 | Delivered. [Intelligence and ships](INTELLIGENCE.md), [recruitment and confirmed title transfer](CORPORATIONS.md), 0175746 |
 | [SC-I09. Implement one freight state machine for NPC and player contracts](#sc-i09-implement-one-freight-state-machine-for-npc-and-player-contracts) | M4 | SC-I05, SC-I06, SC-I08 | Planned |
 | [SC-I10. Deliver the first expedition and a useful return screen](#sc-i10-deliver-the-first-expedition-and-a-useful-return-screen) | M4 | SC-I07, SC-I09 | Planned |
 | [SC-I11. Implement exposure, encounters, retreat, and recovery before losses](#sc-i11-implement-exposure-encounters-retreat-and-recovery-before-losses) | M5 | SC-I05-SC-I10 | Planned |
@@ -1186,24 +1161,18 @@ numeric releases, matching Git tags, and recorded rollback digests.
 
 ## 16. DEPENDENCY-ORDERED IMPLEMENTATION PLAN
 
-This is the execution order for the existing 01.06.03 codebase. It takes priority
-over the earlier greenfield phase grouping in Section 3. Keep completed features
-available while extending them. The application versions below are proposed
-release reservations, not created tags, commits, or published builds. Rebase the
-numbers if main changes before implementation.
+The milestone numbers here replace the first edition's provisional reservations.
+Only released tags identify installable versions.
 
-M1 / 01.06.04 / Correctness and account safety
-M2 / 01.07.00 / Durable actions, scheduling, and configuration
-M3 / 01.08.00 / Player interface, intelligence, and corporation authority
-M4 / 01.09.00 / Freight, escrow, onboarding, and return goals
-M5 / 01.10.00 / Protected conflict, escorts, and the first relay contest
-M6 / 01.11.00 / Competitive seasons, archives, and contribution recognition
-M7 / 01.12.00 / Population-led expansion and deeper planetary supply
-
-Each milestone is a separately reviewable release. During development, identify
-PR artifacts by the intended version plus commit SHA; publish the numeric release
-tag only once its full gate passes. The work packet labels below are proposed
-backlog references, not GitHub issues already created.
+| Milestone | Application release | Scope |
+| --- | --- | --- |
+| M1 | Through 01.09.00 | Migration integrity, recovery, reset, spawn and release safety |
+| M2 | Included in 01.09.00 | Command receipts, accounting, recurring work and turn rules |
+| M3 | 01.09.00 | Player interface, intelligence, hulls, corporation permissions and planet transfer |
+| M4 | 01.10.00 proposed | Freight contracts, escrow, onboarding and return goals |
+| M5 | 01.11.00 and 01.12.00 proposed | Protected encounters, escorts, regional supply and relay control |
+| M6 | 01.13.00 and 01.14.00 proposed | Competitive settlements, archives, multiplayer pilot and balancing |
+| M7 | Pending pilot results | New supply mechanics and expansion |
 
 ### M1. CORRECTNESS AND ACCOUNT SAFETY
 
@@ -1719,13 +1688,11 @@ they are delivered. The only application commit evaluated in this revision is
 
 ## 20. NEXT IMPLEMENTATION CHECKPOINT
 
-[01.07.01 validation](VALIDATION_01.07.01.md) covers F01 buyer demand,
-F02 repeatable XP, F05 staggered timers and F07 corporation delivery and
-command transaction failures. The earlier assessment describes the reviewed
-baseline. Keep these regressions in CI while completing ordered migrations,
-reset and spawn consistency, production configuration and the broader audit
-of unchecked database operations. Command receipts and economic journals
-remain separate work.
+Start SC-I09 with one NPC freight contract using the same receipt and accounting
+rules for acceptance, pickup, expiry and delivery. Verify that duplicate or
+interrupted settlement cannot move goods or pay twice. Then use that contract
+in SC-I10 for a protected first trip and a useful return screen. Keep scored
+seasons disabled until settlement and archive support has passed its tests.
 
 Finish M5 before judging the complete discover/trade/cooperate/contest/recover
 experience. Finish M6 before opening a scored production season. Use the pilot
@@ -1848,14 +1815,12 @@ Even if the game is turn-based, use websockets or server-sent events to push:
 END SUPPLIED BASELINE
 ```
 
-## Delivered addition: 01.07.00 administrator user management
+## Historical update for 01.07.00 administrator user management
 
 Classification: additive feature with authentication fixes. Added searchable account
 management, account and player editing, password resets, timed/indefinite suspensions,
 manual bans/restoration, audit records, optimistic revisions and administrator
-lockout safeguards. SC-I03 session-revocation work is delivered; reset/spawn work is
-still pending. The earlier M2 label of 01.07.00 was provisional and is now allocated
-to this release; assign a fresh feature version when that milestone is implemented.
+lockout safeguards. SC-I03 session revocation shipped in 01.07.00. Reset and spawn work followed in 01.09.00.
 
 Evidence: server/internal/api/admin_users.go, server/internal/api/session.go,
 server/internal/auth/session.go, server/internal/schema/user_management.go,
