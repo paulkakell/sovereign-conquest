@@ -1,5 +1,12 @@
 # Changelog
 
+## Public website 01.00.00 - 2026-12-11
+
+- **Additive.** Publish the public homepage, roadmap and guides independently of the game. Link to the portal, GitHub repository and both container images (f4aca2b).
+- **Deployment.** Add an isolated, non-root website container, dedicated GHCR package and anonymously verified mirror. Site-only edits no longer trigger game image publication (cf8969c).
+- **Compatibility.** Game 01.09.00, the API and database schema remain unchanged. Players moving from the apex domain to the portal sign in again.
+- [Release and commit notes](docs/RELEASE_NOTES_site_01.00.00.md) · [Installation and rollback](docs/PUBLIC_SITE.md)
+
 ## 01.09.00 - 2026-12-11
 
 [PR #51](https://github.com/paulkakell/sovereign-conquest/pull/51) combines the 01.07.02 fixes and 01.08.00 engine changes with the 01.09.00 feature release. See [roadmap SC-I01 through SC-I08](docs/ROADMAP.md#implementation-tracker).

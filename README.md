@@ -2,7 +2,23 @@
 
 Sovereign Conquest is a turn-based browser game built around an authoritative Go command engine, PostgreSQL state, and a single-page web client. This source version is **v01.09.00**.
 
-## Current release
+## Website and game
+
+| Service | Address | Docker image on GitHub Container Registry |
+| --- | --- | --- |
+| Public website | [sovereignconquest.org](https://sovereignconquest.org/) | [sovereign-conquest-site:01.00.00](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest-site) and [anonymous mirror](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest?tag=site-01.00.00) |
+| Game portal | [portal.sovereignconquest.org](https://portal.sovereignconquest.org/) | [sovereign-conquest:01.09.00](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest?tag=01.09.00) |
+
+The [website](public-site/) serves the introduction, [public roadmap](https://sovereignconquest.org/roadmap/) and [documentation](https://sovereignconquest.org/docs/) from a separate container. It has its own version and release cycle. The site holds no player sessions or game credentials. The portal serves the game client and API.
+
+Use the [website Compose file](public-site/compose.yml) with the [deployment and reverse proxy guide](docs/PUBLIC_SITE.md). For a local preview on port 3001, run the following from the repository root.
+
+```bash
+docker compose --env-file /dev/null -f public-site/compose.yml up -d --wait
+curl -fsS http://127.0.0.1:3001/healthz
+```
+
+## Current game release
 
 New players start in a protected sector with a port and an exit. Use **Travel**
 to scan, open **Trade** for a quote and **My map** to see discovered routes.
@@ -37,13 +53,13 @@ The [implementation tracker](docs/ROADMAP.md#implementation-tracker) records
 delivery through SC-I08. The next milestone covers freight contracts, escrow
 and the first expedition. Proposed future versions are planning targets.
 
-## GHCR image
+## GHCR images
 
-The repository publishes one combined API and web image:
+The first command pulls the combined game client and API. The second pulls the independent website using its anonymously verified mirror. Each image has a different entry point.
 
 ```bash
 docker pull ghcr.io/paulkakell/sovereign-conquest:01.09.00
-docker pull ghcr.io/paulkakell/sovereign-conquest:main
+docker pull ghcr.io/paulkakell/sovereign-conquest:site-01.00.00
 ```
 
 `01.09.00` is the release image tag, available only after all release gates pass. Retain the previous `v01.07.01` digest and its database backup for recovery. Stop all older API processes before starting the new version. The `main` tag moves after a validated push to the default branch. For the strongest reproducibility guarantee, set `SC_IMAGE` to a verified image digest.

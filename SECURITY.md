@@ -6,6 +6,8 @@ Security fixes target the latest stable, tagged release listed on the
 [Releases page](https://github.com/paulkakell/sovereign-conquest/releases).
 Use the corresponding versioned image or a verified image digest.
 
+The [public website](docs/PUBLIC_SITE.md) and the game have separate release tags. Include the affected hostname and the website or game version in a report. The website uses embedded assets, serves no game API and requires no authentication secrets. Keep database credentials and portal cookies off the public host.
+
 | Version | Security maintenance |
 | --- | --- |
 | Latest stable tagged release | Supported |
