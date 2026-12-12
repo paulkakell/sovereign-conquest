@@ -262,16 +262,13 @@ func LevelForXP(xp int64) int {
 	return best
 }
 
-// XPGainForCommand determines how much XP a successful command awards.
-// This is intentionally simple and can be tuned later.
-func XPGainForCommand(cmd CommandRequest, cost int) int64 {
-	t := strings.ToUpper(strings.TrimSpace(cmd.Type))
+// XPGainForCommand awards only explicitly recognized gameplay actions.
+// Information, chat, membership changes and bank transfers are repeatable
+// without spending turns or credits. A free command must never earn XP by default.
+func XPGainForCommand(cmd CommandRequest, _ int) int64 {
 	a := strings.ToUpper(strings.TrimSpace(cmd.Action))
-
-	switch t {
-	case "SCAN":
-		return 10
-	case "MOVE":
+	switch strings.ToUpper(strings.TrimSpace(cmd.Type)) {
+	case "SCAN", "MOVE":
 		return 10
 	case "TRADE":
 		return 15
@@ -283,23 +280,6 @@ func XPGainForCommand(cmd CommandRequest, cost int) int64 {
 			return 60
 		case "LOAD", "UNLOAD":
 			return 12
-		default:
-			return 4
-		}
-	case "CORP":
-		switch a {
-		case "CREATE":
-			return 50
-		case "JOIN":
-			return 25
-		case "LEAVE":
-			return 10
-		case "SAY":
-			return 2
-		case "DEPOSIT", "WITHDRAW":
-			return 5
-		default:
-			return 2
 		}
 	case "MINE":
 		switch a {
@@ -307,33 +287,20 @@ func XPGainForCommand(cmd CommandRequest, cost int) int64 {
 			return 25
 		case "SWEEP":
 			return 20
-		default:
-			return 2
 		}
-	case "MARKET", "ROUTE", "EVENTS":
-		return 3
-	case "RANKINGS", "SEASON":
-		return 1
-	case "HELP":
-		return 1
 	case "SHIPYARD":
 		switch a {
 		case "BUY":
-			return 30
+			if ship, ok := findShipDef(cmd.Name); ok && ship.Price > 0 {
+				return 30
+			}
 		case "SELL":
 			return 10
 		case "UPGRADE":
 			return 12
-		default:
-			return 2
 		}
-	default:
-		// Fall back to a small award so new command types still contribute.
-		if cost < 1 {
-			return 1
-		}
-		return int64(cost) * 5
 	}
+	return 0
 }
 
 // AwardXP adds XP to the player and updates their level.

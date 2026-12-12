@@ -54,3 +54,46 @@ func TestXPLevelRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestXPRequiresAnEligibleAction(t *testing.T) {
+	for _, cmd := range []CommandRequest{
+		{Type: "HELP"}, {Type: "MARKET"}, {Type: "ROUTE"}, {Type: "EVENTS"},
+		{Type: "RANKINGS"}, {Type: "SEASON"}, {Type: "FUTURE"},
+		{Type: "SHIPYARD", Action: "BUY", Name: "SCOUT"},
+		{Type: "CORP", Action: "DEPOSIT"}, {Type: "CORP", Action: "WITHDRAW"},
+		{Type: "CORP", Action: "CREATE"}, {Type: "CORP", Action: "JOIN"},
+		{Type: "CORP", Action: "LEAVE"}, {Type: "CORP", Action: "SAY"},
+	} {
+		if got := XPGainForCommand(cmd, commandCost(cmd)); got != 0 {
+			t.Errorf("%s %s awarded %d XP", cmd.Type, cmd.Action, got)
+		}
+	}
+	for _, kind := range []string{"PLANET", "MINE", "CORP", "SHIPYARD"} {
+		for _, action := range []string{"", "INFO", "FUTURE"} {
+			cmd := CommandRequest{Type: kind, Action: action}
+			if got := XPGainForCommand(cmd, commandCost(cmd)); got != 0 {
+				t.Errorf("%s %q awarded %d XP", kind, action, got)
+			}
+		}
+	}
+}
+
+func TestXPRewardsRemainForGameplay(t *testing.T) {
+	for _, tc := range []struct {
+		kind, action, name string
+		want               int64
+	}{
+		{"SCAN", "", "", 10}, {"MOVE", "", "", 10},
+		{"TRADE", "BUY", "", 15}, {"TRADE", "SELL", "", 15},
+		{"PLANET", "COLONIZE", "", 120}, {"PLANET", "UPGRADE_CITADEL", "", 60},
+		{"PLANET", "LOAD", "", 12}, {"PLANET", "UNLOAD", "", 12},
+		{"MINE", "DEPLOY", "", 25}, {"MINE", "SWEEP", "", 20},
+		{"SHIPYARD", "BUY", "TRADER", 30}, {"SHIPYARD", "SELL", "", 10},
+		{"SHIPYARD", "UPGRADE", "CARGO", 12},
+	} {
+		cmd := CommandRequest{Type: tc.kind, Action: tc.action, Name: tc.name}
+		if got := XPGainForCommand(cmd, commandCost(cmd)); got != tc.want {
+			t.Errorf("%s %s got %d XP, want %d", tc.kind, tc.action, got, tc.want)
+		}
+	}
+}
