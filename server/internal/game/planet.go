@@ -43,6 +43,8 @@ func executePlanetCommand(ctx context.Context, tx pgx.Tx, p *Player, cmd Command
 		return planetInfo(ctx, tx, p)
 	case "COLONIZE":
 		return planetColonize(ctx, tx, p, cmd.Name)
+	case "TRANSFER":
+		return transferPlanetTitle(ctx, tx, *p, cmd)
 	case "LOAD":
 		return planetTransfer(ctx, tx, p, "LOAD", cmd.Commodity, cmd.Quantity)
 	case "UNLOAD":
@@ -78,6 +80,9 @@ func planetInfo(ctx context.Context, tx pgx.Tx, p *Player) (phase2Result, error)
 		}
 	}
 
+	if (pl.OwnerCorpID.Valid || pl.OwnerPlayerID.Valid) && !canAccessPlanet(*p, pl) {
+		return phase2Result{OK: true, Message: fmt.Sprintf("Planet: %s\nOwner: %s\nStorage: restricted", pl.Name, owner)}, nil
+	}
 	msg := strings.Join([]string{
 		fmt.Sprintf("Planet: %s", pl.Name),
 		fmt.Sprintf("Owner: %s", owner),
@@ -123,9 +128,6 @@ func planetColonize(ctx context.Context, tx pgx.Tx, p *Player, name string) (pha
 		p.Credits -= planetColonizeCostCredits
 		pl.Name = name
 		pl.OwnerPlayerID = pgtype.Text{String: p.ID, Valid: true}
-		if p.CorpID != "" {
-			pl.OwnerCorpID = pgtype.Text{String: p.CorpID, Valid: true}
-		}
 
 		if err := savePlanetOwnershipAndName(ctx, tx, pl); err != nil {
 			return phase2Result{}, err
@@ -141,12 +143,6 @@ func planetColonize(ctx context.Context, tx pgx.Tx, p *Player, name string) (pha
 
 	p.Credits -= planetColonizeCostCredits
 
-	ownerPlayerID := p.ID
-	var ownerCorpID any = nil
-	if p.CorpID != "" {
-		ownerCorpID = p.CorpID
-	}
-
 	// Default production is modest; the universe generator may create stronger unclaimed planets.
 	prodOre, prodOrg, prodEq := 10, 6, 3
 	storageMax := 2000
@@ -155,13 +151,18 @@ func planetColonize(ctx context.Context, tx pgx.Tx, p *Player, name string) (pha
 	err = tx.QueryRow(ctx, `
 		INSERT INTO planets(
 			sector_id, name,
-			owner_player_id, owner_corp_id,
+			owner_player_id, founder_player_id,
 			production_ore, production_organics, production_equipment,
 			storage_max
 		)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+		VALUES ($1,$2,$3,$3,$4,$5,$6,$7)
+		ON CONFLICT (sector_id) DO NOTHING
 		RETURNING id
-	`, p.SectorID, name, ownerPlayerID, ownerCorpID, prodOre, prodOrg, prodEq, storageMax).Scan(&planetID)
+	`, p.SectorID, name, p.ID, prodOre, prodOrg, prodEq, storageMax).Scan(&planetID)
+	if err == pgx.ErrNoRows {
+		p.Credits += planetColonizeCostCredits
+		return corpDenied("ALREADY_OWNED", "This sector already has a planet. Refresh to view its ownership.")
+	}
 	if err != nil {
 		return phase2Result{}, err
 	}
@@ -188,6 +189,10 @@ func planetTransfer(ctx context.Context, tx pgx.Tx, p *Player, mode, commodity s
 	}
 	if !canAccessPlanet(*p, pl) {
 		return phase2Result{OK: false, Message: "You do not have access to this planet.", ErrorCode: "NO_ACCESS"}, nil
+	}
+
+	if mode == "LOAD" && pl.OwnerCorpID.Valid && !managesCorpAssets(*p) {
+		return corpDenied("FORBIDDEN", "Only an officer or leader may withdraw corporation cargo.")
 	}
 
 	totalCargo := p.CargoOre + p.CargoOrganics + p.CargoEquipment
@@ -278,6 +283,9 @@ func planetUpgradeCitadel(ctx context.Context, tx pgx.Tx, p *Player) (phase2Resu
 	}
 	if !canAccessPlanet(*p, pl) {
 		return phase2Result{OK: false, Message: "You do not have access to this planet.", ErrorCode: "NO_ACCESS"}, nil
+	}
+	if pl.OwnerCorpID.Valid && !managesCorpAssets(*p) {
+		return corpDenied("FORBIDDEN", "Only an officer or leader may upgrade a corporate citadel.")
 	}
 	if pl.CitadelLevel >= citadelMaxLevel {
 		return phase2Result{OK: false, Message: "Citadel is already at max level.", ErrorCode: "MAX_LEVEL"}, nil
@@ -382,6 +390,7 @@ func savePlanetOwnershipAndName(ctx context.Context, tx pgx.Tx, pl planetForUpda
 		UPDATE planets SET
 			name = $2,
 			owner_player_id = $3,
+			founder_player_id = $3,
 			owner_corp_id = $4
 		WHERE id = $1
 	`, pl.ID, pl.Name, ownerPlayer, ownerCorp)
@@ -389,13 +398,10 @@ func savePlanetOwnershipAndName(ctx context.Context, tx pgx.Tx, pl planetForUpda
 }
 
 func canAccessPlanet(p Player, pl planetForUpdate) bool {
-	if pl.OwnerPlayerID.Valid && pl.OwnerPlayerID.String == p.ID {
-		return true
+	if pl.OwnerCorpID.Valid {
+		return p.CorpID != "" && pl.OwnerCorpID.String == p.CorpID
 	}
-	if pl.OwnerCorpID.Valid && p.CorpID != "" && pl.OwnerCorpID.String == p.CorpID {
-		return true
-	}
-	return false
+	return pl.OwnerPlayerID.Valid && pl.OwnerPlayerID.String == p.ID
 }
 
 func sanitizePlanetName(name string) string {
@@ -412,4 +418,40 @@ func citadelUpgradeCost(nextLevel int) int64 {
 		nextLevel = 1
 	}
 	return int64(nextLevel) * 5000
+}
+
+func managesCorpAssets(p Player) bool {
+	return p.CorpID != "" && (p.CorpRole == "LEADER" || p.CorpRole == "OFFICER")
+}
+
+// Only the personal owner at this planet may make a permanent gift to the
+// corporation named at confirmation. Founder history confers no permissions.
+func transferPlanetTitle(ctx context.Context, tx pgx.Tx, p Player, cmd CommandRequest) (phase2Result, error) {
+	if p.CorpID == "" {
+		return corpDenied("NOT_IN_CORP", "Join a corporation before transferring title.")
+	}
+	if cmd.To != p.SectorID || !strings.EqualFold(cmd.Name, p.CorpName) || cmd.Text != "CONFIRM" {
+		return corpDenied("CONFIRM_REQUIRED", "This permanently gives your current planet and stored goods to your corporation. Use PLANET TRANSFER "+p.CorpName+" CONFIRM.")
+	}
+	pl, exists, err := loadPlanet(ctx, tx, p.SectorID, true)
+	if err != nil {
+		return phase2Result{}, err
+	}
+	if !exists {
+		return corpDenied("NO_PLANET", "There is no planet in this sector.")
+	}
+	if pl.OwnerCorpID.Valid || !pl.OwnerPlayerID.Valid || pl.OwnerPlayerID.String != p.ID {
+		return corpDenied("NOT_OWNER", "Only the personal owner can transfer a planet to a corporation.")
+	}
+	result, err := tx.Exec(ctx, `
+		UPDATE planets SET owner_corp_id=$1, owner_player_id=NULL, founder_player_id=COALESCE(founder_player_id,$2)
+		WHERE id=$3 AND owner_player_id=$2 AND owner_corp_id IS NULL`, p.CorpID, p.ID, pl.ID)
+	if err != nil {
+		return phase2Result{}, err
+	}
+	if result.RowsAffected() != 1 {
+		return phase2Result{}, fmt.Errorf("planet title update failed")
+	}
+	msg := fmt.Sprintf("Transferred %q in sector %d and all stored goods to %s.", pl.Name, pl.SectorID, p.CorpName)
+	return corpChanged(ctx, tx, p, p.CorpID, "PLANET_TRANSFER", fmt.Sprint(pl.ID), msg)
 }
