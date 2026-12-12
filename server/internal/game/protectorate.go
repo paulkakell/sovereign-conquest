@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -166,31 +165,23 @@ func ensureProtectoratePort(ctx context.Context, tx pgx.Tx, sectorID int) error 
 	return nil
 }
 
+const protectorateTickerLockKey int64 = 77252004
+
 // StartProtectorateTicker fluctuates fighter counts in Protectorate sectors.
 func StartProtectorateTicker(ctx context.Context, pool *pgxpool.Pool, tickSeconds int) {
-	if tickSeconds <= 0 {
-		return
-	}
-	if tickSeconds < 10 {
+	if tickSeconds > 0 && tickSeconds < 10 {
 		tickSeconds = 10
 	}
-	go func() {
-		t := time.NewTicker(time.Duration(tickSeconds) * time.Second)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				// Randomize fighters into [min,max] each tick.
-				_, _ = pool.Exec(ctx, `
-					UPDATE sectors
-					SET protectorate_fighters = ($1 + floor(random()*($2-$1+1)))::int
-					WHERE is_protectorate=true
-				`, protectorateMinFighters, protectorateMaxFighters)
-			}
-		}
-	}()
+	startScheduledTicker(ctx, "protectorate_patrol", pool, protectorateTickerLockKey, tickSeconds, updateProtectorate)
+}
+
+func updateProtectorate(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE sectors
+		SET protectorate_fighters = ($1::int + floor(random()*($2::int-$1::int+1)))::int
+		WHERE is_protectorate=true
+	`, protectorateMinFighters, protectorateMaxFighters)
+	return err
 }
 
 func IsProtectorateSector(ctx context.Context, q interface {

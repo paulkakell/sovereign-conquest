@@ -7,6 +7,13 @@ import (
 )
 
 const ddl = `
+-- Introduced in 01.07.01. One durable deadline per recurring universe job.
+CREATE TABLE IF NOT EXISTS scheduled_jobs (
+	name text PRIMARY KEY,
+	interval_seconds bigint NOT NULL CHECK (interval_seconds > 0),
+	next_due_at timestamptz NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS users (
 	id text PRIMARY KEY,
 	username text NOT NULL UNIQUE,
