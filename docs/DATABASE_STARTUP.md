@@ -1,6 +1,6 @@
 # Database startup and recovery
 
-Version 01.09.01 packages `entrypoint.sh`, `check.sh` and `reconcile.sh` in
+Since 01.09.01, the game has shipped `entrypoint.sh`, `check.sh` and `reconcile.sh` in
 [the PostgreSQL 16 image](../docker/db/Dockerfile). The bundled database
 checks the configured credentials on every start, including existing volumes.
 The only required database mount is the data directory.
@@ -37,8 +37,8 @@ image alone leaves the database container unchanged.
    reopening access. A stack restart alone keeps the old container settings.
 
 ```dotenv
-SC_IMAGE=ghcr.io/paulkakell/sovereign-conquest:01.09.01
-SC_DB_IMAGE=ghcr.io/paulkakell/sovereign-conquest:db-01.09.01
+SC_IMAGE=ghcr.io/paulkakell/sovereign-conquest:01.10.00
+SC_DB_IMAGE=ghcr.io/paulkakell/sovereign-conquest:db-01.10.00
 ```
 
 For a game bound to loopback port 5000, run these checks on the Docker host.

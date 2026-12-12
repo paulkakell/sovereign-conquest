@@ -31,6 +31,7 @@ STATE = {
 
 def run(page):
     calls, errors = [], []
+    state = STATE.copy()
     page.on("pageerror", lambda error: errors.append(str(error)))
     change_required = True
     fail_once = False
@@ -72,7 +73,7 @@ def run(page):
         data = {
             "/api/version": {"version": (ROOT.parents[1] / "VERSION").read_text().strip()},
             "/api/help": {"help": ["SCAN", "MOVE"]},
-            "/api/state": {**STATE, "state": {**PILOT, "must_change_password": change_required}},
+            "/api/state": {**state, "state": {**state["state"], "must_change_password": change_required}},
             "/api/change_password": {"ok": True, "token": "renewed"},
             "/api/preview": {"ok": True, "message": "Review order", "turns": 1,
                              "credits": -30, "risk": "Known hazard", "quote": "quote-1"},
@@ -97,6 +98,7 @@ def run(page):
     loc = page.locator
     expect(loc("#pwChangePanel")).to_be_visible()
     expect(loc("#game")).to_be_hidden()
+    expect(loc("#auth .pilot-intro a")).to_have_attribute("href", "https://sovereignconquest.org/docs/#start")
     assert page.evaluate("localStorage.getItem('token')") is None
     page.fill("#oldPass", "old-password")
     page.fill("#newPass", "new-password")
@@ -121,7 +123,57 @@ def run(page):
         expect(loc("#reviewCost")).to_contain_text("Credits: -30")
 
     page.fill("#commandInput", "CORP WITHDRAW 500")
+    summary = loc("#tradeGuide summary")
+    lesson = loc("[data-guide-panel]:visible")
+    expect(lesson).to_have_count(0)
+    summary.press("Enter")
+    expect(lesson).to_contain_text("Scan your starting sector")
+    expect(loc("#guideHint")).to_contain_text("No port here")
+    expect(loc("#guideBack")).to_be_disabled()
+    expect(loc("#tradeGuide a")).to_have_attribute("rel", "noopener noreferrer")
+    loc("#guideNext").press("Enter")
+    expect(lesson).to_contain_text("Scout a second port")
+    page.click("#guideBack")
+    expect(loc("#guideProgress")).to_have_text("Step 1 of 7")
+    for step, target in enumerate(["travel", "travel", "intel", "intel", "trade", "trade", "ship"], 1):
+        expect(loc("#guideProgress")).to_have_text(f"Step {step} of 7")
+        expect(lesson).to_have_count(1)
+        expect(lesson).to_have_attribute("data-guide-panel", target + "Panel")
+        page.click("#guideOpen")
+        expect(loc(f'button[data-panel="{target}Panel"]')).to_be_focused()
+        expect(loc(f"#{target}Panel")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), step
+        page.click("#guideNext")
+    expect(summary).to_be_focused()
+    expect(lesson).to_have_count(0)
+    expect(loc("#commandInput")).to_have_value("CORP WITHDRAW 500")
+    assert not any(path in ("/api/command", "/api/preview") for path, _, _ in calls)
+
+    summary.click()
+    state["state"] = {**PILOT, "turns": 0}
+    page.click("#refreshBtn")
+    expect(loc("#guideHint")).to_contain_text("Out of turns")
+    state["state"] = {**PILOT, "cargo_ore": PILOT["cargo_max"]}
+    page.click("#refreshBtn")
+    expect(loc("#guideHint")).to_contain_text("Cargo full")
+    state["state"] = PILOT
+    state["sector"] = {**SECTOR, "port": {
+        "ore_mode": "SELL", "ore_qty": 12, "ore_price": 10,
+        "organics_mode": "BUY", "organics_qty": 7, "organics_base_qty": 10, "organics_price": 19,
+    }}
+    page.click("#refreshBtn")
+    expect(loc("#guideHint")).to_contain_text("buying organics")
+    expect(loc("#portDetails")).to_contain_text("Ore: SELL · Buy from port")
+    expect(loc("#portDetails")).to_contain_text("Organics: BUY · Sell to port")
+    expect(loc("#portDetails")).to_contain_text("Qty=7 on hand · 3 wanted")
+    expect(loc("#portDetails")).to_contain_text("Equipment: Quote unavailable")
+    summary.click()
     panel("trade")
+    page.select_option("#tradeItem", "ORGANICS")
+    expect(loc("#marketHint")).to_contain_text("3 units wanted")
+    page.select_option("#tradeItem", "ORE")
+    expect(loc("#marketHint")).to_contain_text("12 units in stock")
+    state["sector"] = SECTOR
     page.fill("#tradeQty", "2")
     page.click("#tradeForm button[type=submit], #tradeForm button:not([type])")
     review()
@@ -203,10 +255,15 @@ def run(page):
     assert ("/api/bug_report", {}, "Bearer renewed") in calls
     page.goto(BASE)
     expect(loc("#game")).to_be_visible()
+    summary.click()
+    page.click("#guideNext")
     revoked = True
     page.click("#refreshBtn")
     expect(loc("#game")).to_be_hidden()
     expect(loc("#authMsg")).to_have_text("Session revoked.")
+    expect(loc("#tradeGuide")).to_have_js_property("open", False)
+    expect(loc("#guideProgress")).to_have_text("Step 1 of 7")
+    expect(loc("#guideHint")).to_be_empty()
     assert page.evaluate("localStorage.length") == 0
     assert not errors, errors
 

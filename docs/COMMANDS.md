@@ -1,5 +1,17 @@
 # Safe command retries and economic history
 
+## Player help in 01.10.00
+
+`GET /api/help` returns a `help` array of display strings. The browser’s **Help**
+and the `HELP` command group examples by task. Treat the text as guidance.
+Use structured command and state fields for automation.
+
+The [public exercise](https://sovereignconquest.org/docs/#practice) uses fixed
+sample data and makes no API calls. In the portal, the guide opens existing
+panels. Reading steps never previews or sends a command. Choosing **Scan**
+in Travel submits a real command immediately. Buying, selling and moving
+go through the existing preview and confirmation flow.
+
 ## Submit and retry an action
 
 Use `Authorization: Bearer <token>` and `Content-Type: application/json`.
@@ -55,8 +67,8 @@ logs continue to work. See [corporations](CORPORATIONS.md) and
 | `RECEIPT_ACCESS_CHANGED` | Reload state. Changes to the account, role or corporation membership can block receipt access. The original action is never executed again by this retry. |
 
 A command error includes a readable `message` and a stable `error` code.
-Legacy clients can omit `request_id`, `season_id` or `quote` throughout
-01.09.x. Omitting those fields forfeits duplicate protection, the season check
+Legacy clients can omit `request_id`, `season_id` or `quote` in
+01.10.00. Omitting those fields forfeits duplicate protection, the season check
 or price-change detection respectively. Server permissions and balance checks
 always apply. Use all applicable fields for new clients. Commands accept one
 JSON object and reject unknown fields or trailing data.

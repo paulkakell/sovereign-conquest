@@ -3,6 +3,24 @@
   const $ = id => document.getElementById(id);
   const value = id => $(id).value.trim();
   const option = (text, val) => new Option(text, val);
+  const goods = ["Ore", "Organics", "Equipment"];
+  // A port's BUY quantity is its current inventory. Only the remaining
+  // capacity can be sold to it. Use the same figures in Port and Trade.
+  function portQuote(port, key) {
+    const mode = port[key + "_mode"];
+    const qty = port[key + "_qty"];
+    const price = port[key + "_price"];
+    const capacity = port[key + "_base_qty"];
+    if (!["BUY", "SELL"].includes(mode) || !Number.isInteger(qty) || !Number.isInteger(price) ||
+        (mode === "BUY" && !Number.isInteger(capacity))) return null;
+    const buys = mode === "BUY";
+    const available = buys ? Math.max(0, capacity - qty) : qty;
+    return {
+      mode, price, buys, available,
+      action: buys ? "Sell to port" : "Buy from port",
+      stock: buys ? `${qty} on hand · ${available} wanted` : `${qty} in stock`,
+    };
+  }
   const button = (text, action) => {
     const b = document.createElement("button");
     b.type = "button";
@@ -50,7 +68,68 @@
       b.addEventListener("click", () => terminal(b.dataset.command));
     }
     for (const select of document.querySelectorAll(".commodities")) {
-      select.append(option("Ore", "ORE"), option("Organics", "ORGANICS"), option("Equipment", "EQUIPMENT"));
+      for (const item of goods) select.append(option(item, item.toUpperCase()));
+    }
+
+    // The guide only navigates the existing controls. Stepping through it
+    // never submits commands, fills in fields or assumes a trade succeeded.
+    const guide = $("tradeGuide");
+    const steps = Array.from(guide.querySelectorAll("[data-guide-panel]"));
+    let step = 0;
+    let guideTab;
+    function showStep(index) {
+      step = index;
+      steps.forEach((lesson, i) => { lesson.hidden = i !== step; });
+      const panel = steps[step].dataset.guidePanel;
+      guideTab = panelButtons.find(b => b.dataset.panel === panel);
+      $("guideProgress").textContent = `Step ${step + 1} of ${steps.length}`;
+      $("guideBack").disabled = step === 0;
+      $("guideNext").textContent = step === steps.length - 1 ? "Finish" : "Next";
+      $("guideOpen").textContent = "Open " + guideTab.textContent;
+      $("guideOpen").setAttribute("aria-controls", panel);
+    }
+    $("guideOpen").addEventListener("click", () => {
+      const panel = guideTab.dataset.panel;
+      if ($(panel).hidden) choosePanel(panel);
+      guideTab.focus();
+    });
+    $("guideBack").addEventListener("click", () => {
+      showStep(step - 1);
+      if (step === 0) $("guideNext").focus();
+    });
+    $("guideNext").addEventListener("click", () => {
+      if (step + 1 < steps.length) return showStep(step + 1);
+      guide.open = false;
+      guide.querySelector("summary").focus();
+      showStep(0);
+    });
+
+    function guideHint() {
+      if (!pilot.is_admin && pilot.turns === 0) {
+        return "Out of turns. Plan in Intel while you wait, then select Refresh. By default, one turn returns every two minutes.";
+      }
+      const full = pilot.cargo_ore + pilot.cargo_organics + pilot.cargo_equipment >= pilot.cargo_max;
+      if (full) return "Cargo full. The route planner needs room for a new purchase. Follow your saved path or check Market for a buyer.";
+      if (!sector.port) return "No port here. Pick another warp in Travel. A scan here records local hazards.";
+      const buyers = goods.filter(item => {
+        const quote = portQuote(sector.port, item.toLowerCase());
+        return quote?.buys && quote.available > 0;
+      });
+      return buyers.length ? "This port is buying " + buyers.join(", ").toLowerCase() + ". Check Trade for demand."
+        : "No current bids here. Check Intel for buyers or scout another port.";
+    }
+
+    function renderPort(port) {
+      if (!port) {
+        $("portDetails").textContent = "No port in this sector.";
+        return;
+      }
+      const lines = goods.map(item => {
+        const q = portQuote(port, item.toLowerCase());
+        return q ? `${item}: ${q.mode} · ${q.action}\n  Price=${q.price} per unit · Qty=${q.stock}` : `${item}: Quote unavailable`;
+      });
+      if (port.name) lines.unshift(port.name);
+      $("portDetails").textContent = lines.join("\n");
     }
 
     function portHint() {
@@ -60,9 +139,10 @@
         $("marketHint").textContent = "No port here. Look up routes from your scans.";
         return;
       }
-      const buys = port[key + "_mode"] === "BUY";
-      const available = buys ? port[key + "_base_qty"] - port[key + "_qty"] : port[key + "_qty"];
-      $("marketHint").textContent = `Port ${buys ? "buys" : "sells"} ${key} at ${port[key + "_price"]} credits per unit. ${available} units ${buys ? "wanted" : "in stock"}. Preview for a current quote.`;
+      const q = portQuote(port, key);
+      $("marketHint").textContent = q
+        ? `${q.action} · ${key} at ${q.price} credits per unit · ${q.available} units ${q.buys ? "wanted" : "in stock"}. Preview for a current quote.`
+        : "Quote unavailable. Refresh to check this port.";
     }
 
     function planetFields() {
@@ -218,6 +298,8 @@
       const moved = view.id !== sector?.id || player.season_id !== pilot?.season_id;
       pilot = player;
       sector = view;
+      $("guideHint").textContent = guideHint();
+      renderPort(view.port);
       $("shipType").textContent = player.ship_type;
       $("scanBtn").textContent = player.is_admin ? "Scan sector" : "Scan · 1 turn";
       if (moved) {
@@ -238,9 +320,12 @@
     function reset() {
       ++mapEpoch;
       pilot = sector = null;
+      guide.open = false;
+      showStep(0);
       known.clear();
       for (const id of ["tradeForm", "planetForm", "corpForm", "shipForm", "intelForm"]) $(id).reset();
-      for (const id of ["mapFocus", "starChart", "mapTravel", "mapStatus", "mapDetail", "warpOptions"]) $(id).replaceChildren();
+      for (const id of ["mapFocus", "starChart", "mapTravel", "mapStatus", "mapDetail", "warpOptions",
+        "guideHint", "portDetails", "marketHint"]) $(id).replaceChildren();
       corpFields();
       choosePanel("travelPanel");
     }

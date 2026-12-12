@@ -1,5 +1,18 @@
 # Changelog
 
+## 01.10.00 - 2026-12-12
+
+- **Additive.** Help new pilots find a customer before buying cargo. Add a seven-step walkthrough above Travel, reorganize Help and expand the [player manual](docs/PLAYER_GUIDE.md) with a worked trade, return goals, troubleshooting and progression (d4a7f72).
+- **Clarity fix.** Pair port BUY and SELL labels with the pilot’s action and separate stock from demand. This prevents confusing a buyer’s existing inventory with the amount it will accept (d4a7f72).
+- **Compatibility.** Existing commands, game balance, authentication, stored data and settings are unchanged. The guide uses existing panels. Freight contracts remain planned under SC-I09.
+- [Release and commit notes](docs/RELEASE_NOTES_01.10.00.md) · [Rollback](docs/CONFIGURATION.md#rollback)
+
+## Public website 01.01.00 - 2026-12-12
+
+- **Additive.** Let first-time visitors practice an entire trade without risking credits. Include immediate feedback, a turn ledger and instructions that also work without JavaScript (a509280).
+- **Documentation fix.** Explain the two quote perspectives, finding buyers when cargo is full, and choosing goals after a sale. Keep existing links to the server documentation and mark freight as planned (a509280).
+- [Release and commit notes](docs/RELEASE_NOTES_site_01.01.00.md) · [Website rollback](docs/PUBLIC_SITE.md#update-and-rollback)
+
 ## 01.09.01 - 2026-12-11
 
 - Bundle the PostgreSQL 16 startup, credential reconciliation and health scripts in `ghcr.io/paulkakell/sovereign-conquest:db-01.09.01`. This fixes missing entrypoint errors when deploying a Compose file without a checkout.

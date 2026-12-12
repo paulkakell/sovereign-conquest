@@ -2,14 +2,15 @@
 
 The public website and the game run in **separate Compose projects**. The website
 links to the portal. Players sign in only on the portal. Website updates leave
-the game, its database and its player sessions running. Site 01.00.00 may
-still link to the 01.09.00 game package until its next release. Check the
+the game, its database and its player sessions running. Site 01.01.00
+includes the [public pilot walkthrough](https://sovereignconquest.org/docs/)
+for game 01.10.00. Check the
 [current game configuration](CONFIGURATION.md) for matching game and database tags.
 
 | HTTPS host | Package | Image version | Host proxy target |
 | --- | --- | --- | --- |
-| [sovereignconquest.org](https://sovereignconquest.org/) | [Website on GHCR](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest-site) | `01.00.00` | `http://127.0.0.1:3001` |
-| [portal.sovereignconquest.org](https://portal.sovereignconquest.org/) | [Game on GHCR](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest) | `01.09.01` | `http://127.0.0.1:3000` or `http://127.0.0.1:5000` for the tailored profile |
+| [sovereignconquest.org](https://sovereignconquest.org/) | [Website on GHCR](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest-site) | `01.01.00` | `http://127.0.0.1:3001` |
+| [portal.sovereignconquest.org](https://portal.sovereignconquest.org/) | [Game on GHCR](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest) | `01.10.00` | `http://127.0.0.1:3000` or `http://127.0.0.1:5000` for the tailored profile |
 
 These loopback targets apply to a reverse proxy running on the Docker host.
 For a proxy in a container, use [the network setup below](#npmplus-on-docker).
@@ -17,10 +18,10 @@ Both application containers listen on port 8080 internally.
 
 ## Deploy the website
 
-The [public site mirror](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest?tag=site-01.00.00) is the default website source. Its distinct `site-` tag points to the same manifest as `ghcr.io/paulkakell/sovereign-conquest-site:01.00.00`. The dedicated package may require GitHub access. The release workflow checks anonymous access to the mirror and verifies the digest before creating the site release. Pulling either image does not restart a service.
+The [public site mirror](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest?tag=site-01.01.00) is the default website source. Its distinct `site-` tag points to the same manifest as `ghcr.io/paulkakell/sovereign-conquest-site:01.01.00`. The dedicated package may require GitHub access. The release workflow checks anonymous access to the mirror and verifies the digest before creating the site release. Pulling either image does not restart a service.
 
 ```bash
-docker pull ghcr.io/paulkakell/sovereign-conquest:site-01.00.00
+docker pull ghcr.io/paulkakell/sovereign-conquest:site-01.01.00
 ```
 
 From the repository root, run these Bash commands. The website requires only
@@ -45,7 +46,7 @@ native health check. Use the host for shell commands.
 | Website variable | Default | Example use |
 | --- | --- | --- |
 | `SITE_PORT` | `3001` | `export SITE_PORT=3101` if 3001 is occupied. Adjust the host proxy and checks accordingly. |
-| `SITE_IMAGE` | `ghcr.io/paulkakell/sovereign-conquest:site-01.00.00` | Pin a verified digest or use `ghcr.io/paulkakell/sovereign-conquest-site:01.00.00` with package access. |
+| `SITE_IMAGE` | `ghcr.io/paulkakell/sovereign-conquest:site-01.01.00` | Pin a verified digest or use `ghcr.io/paulkakell/sovereign-conquest-site:01.01.00` with package access. |
 
 The site has no database connection or runtime calls to the portal.
 
@@ -123,12 +124,14 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://sovereignconquest.org/api/vers
 "${site[@]}" logs --tail=50 site
 ```
 
-The site should report `X-Site-Version: 01.00.00` and the portal should report
-`01.09.01` for this release. The last HTTP request should return 404. If it returns game JSON, remove any shared API
+The site should report `X-Site-Version: 01.01.00` and the portal should report
+`01.10.00` for this release. The last HTTP request should return 404. If it returns game JSON, remove any shared API
 location on the apex proxy. For a 502, check the upstream name and port from
 the proxy's own network. Open the play link in a browser, check the hostname
 before entering credentials and verify the current player's saved progress.
-Monitor website health and portal readiness separately.
+Verify that the public walkthrough opens without signing in and that
+its section links reach the intended instructions on both desktop and
+mobile. Monitor website health and portal readiness separately.
 
 ## Build and release
 
@@ -143,7 +146,7 @@ docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true
 
 In a second shell, check `curl -fsS http://127.0.0.1:3101/healthz`. Stop the test
 with Ctrl+C. Site changes on `main` trigger the separate tested website build.
-The initial website Git tag is `site-v01.00.00`. The numbered registry tag is
+The pilot guide release uses Git tag `site-v01.01.00`. The numbered registry tag is
 protected. For changed release content, increment the website version and
 update its Compose default. Match the static server version, `public-site/VERSION`,
 release notes and tests. The `main` image tracks the latest validated build,
@@ -163,7 +166,9 @@ docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$run
 For an update, set `SITE_IMAGE` to the approved release reference, then run
 `"${site[@]}" pull site` and `"${site[@]}" up -d --wait site`. Keep the
 previous digest available until the new version passes both local and public
-checks. To revert, use the previously recorded 64-character
+checks. For a return from 01.01.00 to the original `site-v01.00.00`
+release, use the recorded digest for
+`ghcr.io/paulkakell/sovereign-conquest:site-01.00.00`. Place the 64-character
 digest, without the `sha256:` prefix, in `PREVIOUS_SITE_SHA256`.
 
 ```bash

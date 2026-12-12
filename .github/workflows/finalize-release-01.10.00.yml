@@ -1,0 +1,49 @@
+name: Finalize Release 01.10.00
+
+on:
+  workflow_run:
+    workflows: [Publish GHCR Image]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: finalize-release-01.10.00
+  cancel-in-progress: false
+
+jobs:
+  finalize:
+    if: >-
+      github.repository == 'paulkakell/sovereign-conquest' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_sha == github.sha &&
+      github.event.workflow_run.path == '.github/workflows/publish-ghcr.yml' &&
+      contains(fromJSON('["push","workflow_dispatch"]'), github.event.workflow_run.event)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout validated source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Test release safeguards
+        run: node --test scripts/*.test.cjs
+
+      - name: Publish the pilot guide release
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { finalizeVersion } = require('./scripts/finalize-toolchain-release.cjs');
+            const version = require('node:fs').readFileSync('VERSION', 'utf8').trim();
+            if (version === '01.10.00') {
+              const result = await finalizeVersion({ github, context, core }, version,
+                'v01.09.01', 'fd424399046b06516b2f08d28ce7410406821220');
+              if (result.skipped) core.setFailed(result.skipped);
+            }

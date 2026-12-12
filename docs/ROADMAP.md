@@ -1,10 +1,14 @@
 # Sovereign Conquest roadmap
 
-Document 00.03.00, revised December 11, 2026. Application release **01.09.00**.
+Document 00.03.01, revised December 12, 2026. Application version **01.10.00**.
 
-The [public roadmap](https://sovereignconquest.org/roadmap/) summarizes the milestones here. The [independent website](PUBLIC_SITE.md) has its own `site-v01.00.00` release. Keep public descriptions, links and release labels in sync when publishing site updates.
+The [public roadmap](https://sovereignconquest.org/roadmap/) summarizes the milestones here. The [independent website](PUBLIC_SITE.md) has its own `site-v01.01.00` release. Keep public descriptions, links and release labels in sync when publishing site updates.
 
 ## Version and scope
+
+01.10.00 adds a [self-paced first trade](PLAYER_GUIDE.md) using the existing
+economy. The public practice flight uses example prices without a pilot account.
+Freight contracts, escrow and the mission-based expedition remain planned.
 
 This revision reconciles the original plan with [PR #49](https://github.com/paulkakell/sovereign-conquest/pull/49)
 and [PR #51](https://github.com/paulkakell/sovereign-conquest/pull/51).
@@ -1171,7 +1175,8 @@ Only released tags identify installable versions.
 | M1 | Through 01.09.00 | Migration integrity, recovery, reset, spawn and release safety |
 | M2 | Included in 01.09.00 | Command receipts, accounting, recurring work and turn rules |
 | M3 | 01.09.00 | Player interface, intelligence, hulls, corporation permissions and planet transfer |
-| M4 | 01.10.00 proposed | Freight contracts, escrow, onboarding and return goals |
+| M3 follow-up | 01.10.00 | First-trade walkthrough, port explanations and player guides |
+| M4 | To be scheduled | Freight contracts, escrow, onboarding and return goals |
 | M5 | 01.11.00 and 01.12.00 proposed | Protected encounters, escorts, regional supply and relay control |
 | M6 | 01.13.00 and 01.14.00 proposed | Competitive settlements, archives, multiplayer pilot and balancing |
 | M7 | Pending pilot results | New supply mechanics and expansion |

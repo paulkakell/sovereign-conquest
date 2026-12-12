@@ -1,6 +1,6 @@
 # Scouting, trade routes and ship capabilities
 
-Version 01.09.00 keeps your charts personal and lets you share selected scans with your corporation. Sharing a report does not reveal the sector to a pilot who has never discovered it.
+Your chart is personal. You can share selected scans with your corporation. Sharing a report does not reveal the sector to a pilot who has never discovered it.
 
 ## Scanning and sharing
 
@@ -14,7 +14,9 @@ Membership, discovery and season are checked at read time. Leaving a corporation
 
 ## Comparing trades
 
-Run `MARKET ORE` for stocked sellers, buyers with remaining demand and the price difference. Port modes describe the port's action. You buy at a SELL port and sell at a BUY port.
+Run `MARKET ORE` for stocked sellers, buyers with remaining demand and the price difference. Port modes describe the port's action. You buy at a SELL port and sell at a BUY port. The Market report flips to your perspective. Its `BUY @` names your supplier and `SELL @` names your customer.
+
+For your [first trade](PLAYER_GUIDE.md#your-first-trading-run), record the path before buying. The planner looks for new purchases. With full cargo, find buyers in **Market** or **View scans**. The port’s **Qty** is stock on hand. **Wanted** is how many more units a buyer can take.
 
 Run `ROUTE ORE` for up to three profitable options. Both commands also accept `ORGANICS`, `EQUIPMENT` or no commodity to consider all three. Each route includes a charted path, the buying and selling sectors, scan sources and ages, quantity, travel and trade turns, estimated gross profit, observed threats and unscanned or unverified entries.
 
