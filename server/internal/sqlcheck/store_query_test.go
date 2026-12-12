@@ -23,7 +23,7 @@ func TestLoadPlayerForUpdate_LocksOnlyPlayersTable(t *testing.T) {
 		t.Fatalf("read store.go: %v", err)
 	}
 
-	if !strings.Contains(string(bs), "FOR UPDATE OF p") {
-		t.Fatalf("LoadPlayerForUpdate query must use 'FOR UPDATE OF p' to avoid outer-join locking errors")
+	if !strings.Contains(string(bs), "FOR NO KEY UPDATE OF p") {
+		t.Fatalf("LoadPlayerForUpdate query must use 'FOR NO KEY UPDATE OF p' to avoid outer-join locking errors")
 	}
 }

@@ -13,22 +13,15 @@ updates:
       - go
 
   - package-ecosystem: docker
-    directory: /
+    directories: ["/", "/server"]
+    groups:
+      go-builders:
+        patterns: ["golang"]
+        group-by: dependency-name
     schedule:
       interval: weekly
       day: monday
       time: "06:15"
-      timezone: America/Denver
-    labels:
-      - dependencies
-      - docker
-
-  - package-ecosystem: docker
-    directory: /server
-    schedule:
-      interval: weekly
-      day: monday
-      time: "06:20"
       timezone: America/Denver
     labels:
       - dependencies

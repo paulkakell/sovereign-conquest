@@ -70,6 +70,8 @@ disrupting live games, accessing other players' data, or changing their assets.
 Use strong, unique secrets and verified TLS for production database connections.
 Keep PostgreSQL off public interfaces and place public application access behind
 TLS. Keep backups, pin deployment artifacts, and review release notes before
-upgrading. Run one API replica until the documented scheduling limitation is fixed.
-The existing session-revocation and administrative-reset findings remain relevant;
-this policy is not an application security fix.
+upgrading. Follow the [upgrade and rollback procedure](docs/CONFIGURATION.md#upgrading-to-010701).
+Do not mix application versions against one game database. Use matching tick
+settings across replicas and monitor job failures. The current version enforces
+account restrictions and session revocation. Restrict access to administrative
+resets and back up the universe before a reset.

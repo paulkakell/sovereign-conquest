@@ -10,6 +10,9 @@ on:
       - 'compose-*'
   workflow_dispatch:
 
+env:
+  GOTOOLCHAIN: local
+
 permissions:
   actions: read
   contents: read
@@ -90,7 +93,6 @@ jobs:
         shell: bash
         env:
           SC_IMAGE: sovereign-conquest:validation
-          SC_EXPECTED_VERSION: '01.07.00'
           SC_HOST_PORT: '18082'
           SC_NAME_PREFIX: validation
           SC_DB_PASSWORD: BuildValidationDatabasePassword
@@ -98,6 +100,8 @@ jobs:
           SC_ADMIN_SECRET: Build-Validation-Administrator-Secret-For-Testing
           SC_INITIAL_ADMIN_PASSWORD: Build-Validation-Admin-Password-2026!
         run: |
+          SC_EXPECTED_VERSION="$(tr -d '\r\n' < VERSION)"
+          export SC_EXPECTED_VERSION
           bash scripts/release-smoke.sh
           SC_IMAGE=sovereign-conquest-api:validation SC_EXPECT_WEB=false SC_HOST_PORT=18084 SC_NAME_PREFIX=validationapi bash scripts/release-smoke.sh
 
@@ -138,10 +142,14 @@ jobs:
             }
             core.info(`Open code scanning alerts: ${alerts.length}`);
 
+      - name: Check Go builder versions
+        id: builder
+        run: python3 scripts/go_builder.py >> "$GITHUB_OUTPUT"
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: 1.27.1
+          go-version: ${{ steps.builder.outputs.version }}
           cache-dependency-path: server/go.sum
 
       - name: Initialize CodeQL

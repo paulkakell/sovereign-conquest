@@ -112,47 +112,12 @@ func applySectorEventOnEntry(ctx context.Context, tx pgx.Tx, p *Player) (respMsg
 	}
 }
 
+// Keep the older entry point on the same durable schedule.
 func StartEventTicker(ctx context.Context, pool *pgxpool.Pool, tickSeconds int) {
-	if tickSeconds <= 0 {
-		return
-	}
-	if tickSeconds < 10 {
-		tickSeconds = 10
-	}
-	// Deliberately not deterministic; events are meant to feel "alive".
-	rng := rand.New(rand.NewSource(time.Now().UnixNano())) // #nosec G404 -- this drives non-security gameplay timing and outcomes only.
-	ticker := time.NewTicker(time.Duration(tickSeconds) * time.Second)
-
-	go func() {
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				// Expire old events.
-				_, _ = pool.Exec(ctx, `UPDATE events SET active=false WHERE active=true AND ends_at <= now()`)
-
-				var activeCount int
-				if err := pool.QueryRow(ctx, `SELECT COUNT(1) FROM events WHERE active=true`).Scan(&activeCount); err != nil {
-					continue
-				}
-				if activeCount >= 5 {
-					continue
-				}
-
-				// Probabilistic creation to avoid predictable spam.
-				if rng.Float64() > 0.35 {
-					continue
-				}
-
-				_ = createRandomEvent(ctx, pool, rng)
-			}
-		}
-	}()
+	StartEventTickerLeader(ctx, pool, tickSeconds)
 }
 
-func createRandomEvent(ctx context.Context, pool *pgxpool.Pool, rng *rand.Rand) error {
+func createRandomEvent(ctx context.Context, tx pgx.Tx, rng *rand.Rand) error {
 	roll := rng.Intn(100)
 	kind := "ANOMALY"
 	if roll < 60 {
@@ -164,16 +129,18 @@ func createRandomEvent(ctx context.Context, pool *pgxpool.Pool, rng *rand.Rand) 
 	}
 
 	var sectorID int
+	var err error
 	if kind == "INVASION" {
-		_ = pool.QueryRow(ctx, `SELECT id FROM sectors ORDER BY random() LIMIT 1`).Scan(&sectorID)
+		err = tx.QueryRow(ctx, `SELECT id FROM sectors ORDER BY random() LIMIT 1`).Scan(&sectorID)
 	} else {
-		_ = pool.QueryRow(ctx, `SELECT sector_id FROM ports ORDER BY random() LIMIT 1`).Scan(&sectorID)
+		err = tx.QueryRow(ctx, `SELECT sector_id FROM ports ORDER BY random() LIMIT 1`).Scan(&sectorID)
 	}
-	if sectorID < 1 {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
-
-	now := time.Now().UTC()
+	if err != nil {
+		return err
+	}
 
 	commodity := "ALL"
 	pricePercent := 100
@@ -215,16 +182,13 @@ func createRandomEvent(ctx context.Context, pool *pgxpool.Pool, rng *rand.Rand) 
 	} else if kind == "INVASION" {
 		durMin = 15 + rng.Intn(46) // 15..60
 	}
-	endsAt := now.Add(time.Duration(durMin) * time.Minute)
 
-	_, err := pool.Exec(ctx, `
+	// Another active event in the selected sector is an expected no-op.
+	// Other errors must roll back both expiration and the schedule advance.
+	_, err = tx.Exec(ctx, `
 		INSERT INTO events(kind, sector_id, commodity, price_percent, severity, title, description, started_at, ends_at, active)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,true)
-	`, kind, sectorID, commodity, pricePercent, severity, title, desc, now, endsAt)
-	if err != nil {
-		// Ignore conflicts/errors; ticker will try again later.
-		return nil
-	}
-
-	return nil
+		VALUES ($1,$2,$3,$4,$5,$6,$7,now(),now()+make_interval(mins => $8),true)
+		ON CONFLICT (sector_id) WHERE active=true DO NOTHING
+	`, kind, sectorID, commodity, pricePercent, severity, title, desc, durMin)
+	return err
 }

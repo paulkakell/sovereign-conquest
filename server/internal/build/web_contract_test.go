@@ -14,6 +14,7 @@ func TestCompatibilityAssetsAreShipped(t *testing.T) {
 		t.Fatal("runtime.Caller failed")
 	}
 	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
+	version := releaseVersion(t, root)
 
 	index, err := os.ReadFile(filepath.Join(root, "web", "static", "index.html"))
 	if err != nil {
@@ -32,11 +33,12 @@ func TestCompatibilityAssetsAreShipped(t *testing.T) {
 	bug := string(bugPage)
 	client := string(compat)
 	for _, required := range []string{
-		"/compat-010601.js?v=01.07.00",
-		"/app.js?v=01.07.00",
-		"/admin-users.js?v=01.07.00",
-		"/style.css?v=01.07.00",
+		`/compat-010601.js?v=` + version + `"`,
+		`/app.js?v=` + version + `"`,
+		`/admin-users.js?v=` + version + `"`,
+		`/style.css?v=` + version + `"`,
 		"/bug.html",
+		`<small>v<span id="ver">` + version + `</span>`,
 	} {
 		if !strings.Contains(shell, required) {
 			t.Fatalf("index.html missing %q", required)
@@ -51,11 +53,14 @@ func TestCompatibilityAssetsAreShipped(t *testing.T) {
 			t.Fatalf("compatibility script missing %q", required)
 		}
 	}
-	if !strings.Contains(shell, `<small>v<span id="ver">01.07.00</span>`) {
-		t.Fatal("main web version badge must render v01.07.00")
-	}
-	if !strings.Contains(bug, `id="bugVersion">v01.07.00</div>`) {
-		t.Fatal("bug-report version badge must render v01.07.00")
+	for _, required := range []string{
+		`/bug.js?v=` + version + `"`,
+		`/style.css?v=` + version + `"`,
+		`id="bugVersion">v` + version + `</div>`,
+	} {
+		if !strings.Contains(bug, required) {
+			t.Fatalf("bug.html missing %q", required)
+		}
 	}
 	for _, stale := range []string{"v01.06.02", "v01.06.01", "v01.06.00", "v01.05.09", "v01.04.00"} {
 		if strings.Contains(shell, stale) || strings.Contains(bug, stale) {

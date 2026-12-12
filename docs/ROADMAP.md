@@ -59,12 +59,12 @@ pilot and an M6 scored trial; neither alone completes the whole packet.
 
 | Packet | Milestone | Dependencies | Status |
 | --- | --- | --- | --- |
-| [SC-I01. Establish a database-backed baseline and ordered migrations](#sc-i01-establish-a-database-backed-baseline-and-ordered-migrations) | M1 | Reviewed application baseline | Planned |
-| [SC-I02. Repair the economy, progression, chat, and rejection paths](#sc-i02-repair-the-economy-progression-chat-and-rejection-paths) | M1 | SC-I01 test harness | Planned |
-| [SC-I03. Enforce account revocation and consistent reset/spawn state](#sc-i03-enforce-account-revocation-and-consistent-resetspawn-state) | M1 | SC-I01 | Planned |
-| [SC-I04. Make release promotion and production configuration trustworthy](#sc-i04-make-release-promotion-and-production-configuration-trustworthy) | M1 | Preceding M1 checks (SC-I01-SC-I03) | Planned |
+| [SC-I01. Establish a database-backed baseline and ordered migrations](#sc-i01-establish-a-database-backed-baseline-and-ordered-migrations) | M1 | Reviewed application baseline | PostgreSQL fixtures delivered, ordered migrations pending |
+| [SC-I02. Repair the economy, progression, chat, and rejection paths](#sc-i02-repair-the-economy-progression-chat-and-rejection-paths) | M1 | SC-I01 test harness | Economy, XP, chat and transaction regressions delivered in 01.07.01 |
+| [SC-I03. Enforce account revocation and consistent reset/spawn state](#sc-i03-enforce-account-revocation-and-consistent-resetspawn-state) | M1 | SC-I01 | Session revocation delivered in 01.07.00, reset and spawn work pending |
+| [SC-I04. Make release promotion and production configuration trustworthy](#sc-i04-make-release-promotion-and-production-configuration-trustworthy) | M1 | Preceding M1 checks (SC-I01-SC-I03) | Image promotion verified by digest in 01.07.01, configuration work pending |
 | [SC-I05. Add command receipts, economic journals, and typed events](#sc-i05-add-command-receipts-economic-journals-and-typed-events) | M2 | M1 | Planned |
-| [SC-I06. Persist scheduled work and centralize balance rules](#sc-i06-persist-scheduled-work-and-centralize-balance-rules) | M2 | SC-I05; ordered migrations | Planned |
+| [SC-I06. Persist scheduled work and centralize balance rules](#sc-i06-persist-scheduled-work-and-centralize-balance-rules) | M2 | SC-I05; ordered migrations | Four recurring jobs persisted in 01.07.01, balance rules pending |
 | [SC-I07. Consolidate the browser contract, then add structured actions and map](#sc-i07-consolidate-the-browser-contract-then-add-structured-actions-and-map) | M3 | SC-I05; parallel with SC-I06 | Planned |
 | [SC-I08. Extend intel, practical loadouts, and corporation permissions](#sc-i08-extend-intel-practical-loadouts-and-corporation-permissions) | M3 | SC-I05, SC-I06; UI also SC-I07 | Planned |
 | [SC-I09. Implement one freight state machine for NPC and player contracts](#sc-i09-implement-one-freight-state-machine-for-npc-and-player-contracts) | M4 | SC-I05, SC-I06, SC-I08 | Planned |
@@ -1719,15 +1719,13 @@ they are delivered. The only application commit evaluated in this revision is
 
 ## 20. NEXT IMPLEMENTATION CHECKPOINT
 
-Begin with SC-I01 and SC-I02: establish the PostgreSQL fixture and regressions,
-then repair BUY demand, repeatable XP, chat fan-out and checked transactional
-error handling. Continue SC-I03 account/spawn/reset safeguards and SC-I04 release
-promotion before shipping 01.06.04.
-
-The first reviewable implementation should demonstrate a trade route that still
-works after repeated replenishment cycles, no progress earned by reading HELP,
-correct corporation message delivery, and rollback of failed economic actions.
-This gives the later freight and relay systems a dependable base.
+[01.07.01 validation](VALIDATION_01.07.01.md) covers F01 buyer demand,
+F02 repeatable XP, F05 staggered timers and F07 corporation delivery and
+command transaction failures. The earlier assessment describes the reviewed
+baseline. Keep these regressions in CI while completing ordered migrations,
+reset and spawn consistency, production configuration and the broader audit
+of unchecked database operations. Command receipts and economic journals
+remain separate work.
 
 Finish M5 before judging the complete discover/trade/cooperate/contest/recover
 experience. Finish M6 before opening a scored production season. Use the pilot

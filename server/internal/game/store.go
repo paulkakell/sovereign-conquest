@@ -7,7 +7,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 var ErrNotFound = errors.New("not found")
@@ -47,9 +46,9 @@ func LoadPlayerForUpdate(ctx context.Context, tx pgx.Tx, playerID string) (Playe
 		LEFT JOIN corp_members cm ON cm.player_id = p.id
 		LEFT JOIN corporations c ON c.id = cm.corp_id
 		WHERE p.id = $1
-		-- Postgres forbids locking (FOR UPDATE) the nullable side of an OUTER JOIN.
-		-- We only need to lock the player's row for turn/cargo/credit mutations.
-		FOR UPDATE OF p
+		-- Serialize changes to this player without blocking foreign-key checks
+		-- on the same ID when another member sends a corporation message.
+		FOR NO KEY UPDATE OF p
 	`, playerID).Scan(
 		&p.ID,
 		&p.UserID,
@@ -135,14 +134,19 @@ func InsertLog(ctx context.Context, tx pgx.Tx, playerID, kind, message string) e
 	return err
 }
 
-func LoadRecentLogs(ctx context.Context, pool *pgxpool.Pool, playerID string, limit int) ([]LogEntry, error) {
+type gameReader interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func LoadRecentLogs(ctx context.Context, q gameReader, playerID string, limit int) ([]LogEntry, error) {
 	if limit < 1 {
 		limit = 10
 	}
 	if limit > 50 {
 		limit = 50
 	}
-	rows, err := pool.Query(ctx, `
+	rows, err := q.Query(ctx, `
 		SELECT created_at, kind, message
 		FROM logs
 		WHERE player_id = $1
@@ -180,10 +184,7 @@ type PortRow struct {
 	EquipmentBasePrice int
 }
 
-func LoadSectorView(ctx context.Context, q interface {
-	Query(context.Context, string, ...any) (pgx.Rows, error)
-	QueryRow(context.Context, string, ...any) pgx.Row
-}, sectorID int) (SectorView, error) {
+func LoadSectorView(ctx context.Context, q gameReader, sectorID int) (SectorView, error) {
 	var s SectorView
 	if err := q.QueryRow(ctx, "SELECT id, name, is_protectorate, protectorate_fighters FROM sectors WHERE id = $1", sectorID).Scan(&s.ID, &s.Name, &s.IsProtectorate, &s.ProtectorateFighters); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -318,7 +319,9 @@ func LoadSectorView(ctx context.Context, q interface {
 	}
 
 	// Mines (sum)
-	_ = q.QueryRow(ctx, "SELECT COALESCE(SUM(qty),0) FROM mines WHERE sector_id=$1", sectorID).Scan(&s.Mines)
+	if err := q.QueryRow(ctx, "SELECT COALESCE(SUM(qty),0) FROM mines WHERE sector_id=$1", sectorID).Scan(&s.Mines); err != nil {
+		return SectorView{}, err
+	}
 
 	return s, nil
 }

@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   publish:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -35,15 +36,18 @@ jobs:
           [[ "$version" =~ ^[0-9]{2}\.[0-9]{2}\.[0-9]{2}$ ]]
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           short_sha="${GITHUB_SHA:0:12}"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "image=$image" >> "$GITHUB_OUTPUT"
-          echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=$version"
+            echo "image=$image"
+            echo "short_sha=$short_sha"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
       - name: Test container security policy and smoke-test syntax
         run: |
+          python3 scripts/go_builder.py
           bash -n scripts/release-smoke.sh
           python3 -m unittest discover -s scripts -p 'test_container_security.py' -v
 
@@ -167,20 +171,32 @@ jobs:
           set -euo pipefail
           candidate="$IMAGE:sha-$SHORT_SHA"
           validated_id="$(jq -er '.image_id' container-security/combined-inventory.json)"
+          config_digest="$(jq -er '.config_digest' container-security/combined-inventory.json)"
+          [[ "$config_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           [[ "$(docker image inspect --format '{{.Id}}' "$candidate")" == "$validated_id" ]]
           docker push "$candidate"
           docker buildx imagetools inspect "$candidate" --format '{{json .Manifest}}' > container-security/published-descriptor.json
           digest="$(jq -er '.digest' container-security/published-descriptor.json)"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           docker buildx imagetools inspect "$IMAGE@$digest" --raw > container-security/published-manifest.json
-          if ! jq --exit-status --arg validated_id "$validated_id" '.config.digest == $validated_id' container-security/published-manifest.json >/dev/null; then
+          printf '%s  container-security/published-manifest.json\n' "${digest#sha256:}" | sha256sum --check -
+          if ! jq --exit-status --arg expected "$config_digest" '
+            .schemaVersion == 2 and (.layers | type == "array" and length > 0) and
+            (.mediaType == "application/vnd.oci.image.manifest.v1+json" or
+             .mediaType == "application/vnd.docker.distribution.manifest.v2+json") and
+            .config.digest == $expected' container-security/published-manifest.json >/dev/null; then
             printf 'Registry manifest does not match the validated image configuration.\n' >&2
             exit 1
           fi
-          docker tag "$candidate" "$IMAGE:$VERSION"
-          docker tag "$candidate" "$IMAGE:main"
-          docker push "$IMAGE:$VERSION"
-          docker push "$IMAGE:main"
+          # Promote the verified single-platform manifest without wrapping it in an index.
+          for tag in "$VERSION" main; do
+            docker buildx imagetools create --prefer-index=false --tag "$IMAGE:$tag" "$IMAGE@$digest"
+            alias_digest="$(docker buildx imagetools inspect "$IMAGE:$tag" --format '{{json .Manifest}}' | jq -er '.digest')"
+            if [[ "$alias_digest" != "$digest" ]]; then
+              printf 'Published tag %s does not match the verified manifest.\n' "$tag" >&2
+              exit 1
+            fi
+          done
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           printf '%s@%s\n' "$IMAGE" "$digest" > container-security/published-digest.txt
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## 01.07.01 - 2026-12-11
+
+### Security and release fixes
+
+- Replace the vulnerable Go 1.27.1 builder in both images with Go 1.27.5 and align CI and CodeQL. Group future pins to avoid partial updates (#46, #47).
+- Update vendored chi 5.5.0, pgx 5.13.0, x/crypto 0.59.0 and JWT 5.4.0 (#40, #44, #45, #48). Test rejection of tokens containing line breaks.
+- Verify local image identity and compare configuration digests before promoting the registry manifest. Preserve the existing vulnerability policy.
+
+### Gameplay fixes
+
+- F01 and F02 restore BUY demand and remove repeatable XP from reads, free SCOUT selection and corporation actions. Preserve earned XP and whole-order quotes.
+- F07 replaces writes on a busy connection with one checked corporation delivery query and prevents simultaneous senders from deadlocking (#49). Roll back failed commands and report success only after commit.
+- F05 records deadlines with game changes so staggered workers cannot duplicate production or events.
+
+### Additive changes and compatibility
+
+- Add the PostgreSQL `scheduled_jobs` table at startup, regression tests and a release finalizer. No breaking API or configuration changes. Stop older workers before upgrading.
+- [Release notes](docs/RELEASE_NOTES_01.07.01.md) · [Validation](docs/VALIDATION_01.07.01.md) · [Commit references](docs/COMMIT_NOTES_01.07.01.md)
+
 ## 01.07.00 - 2026-09-28
 
 ### Additive

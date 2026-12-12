@@ -1,18 +1,16 @@
 # Sovereign Conquest
 
-Sovereign Conquest is a turn-based browser game built around an authoritative Go command engine, PostgreSQL state, and a single-page web client. This source version is **v01.07.00**.
+Sovereign Conquest is a turn-based browser game built around an authoritative Go command engine, PostgreSQL state, and a single-page web client. This source version is **v01.07.01**.
 
-## Current feature release
+## Current release
 
-See the [01.07.00 release notes](docs/RELEASE_NOTES_01.07.00.md),
-[validation record](docs/VALIDATION_01.07.00.md), and
-[existing code review findings](docs/CODE_REVIEW_01.06.04.md). This release adds administrator user management, account and player editing,
-password resets, suspension and banning, with enforced session revocation.
-See the [User Management guide and API](docs/USER_MANAGEMENT.md).
-See the [web file security contract](docs/WEB_FILE_SECURITY.md),
-[password API contract](docs/API_PASSWORDS.md), and
-[database startup guide](docs/DATABASE_STARTUP.md). The roadmap implementation packets remain planned. Use one API
-replica until the documented scheduler issue is repaired.
+Version 01.07.01 updates the Go toolchain, verifies the image published to GHCR,
+restores demand at buying ports, closes free XP loops and delivers corporation chat
+to each member. PostgreSQL now records when each scheduled job is due.
+
+- [Release notes](docs/RELEASE_NOTES_01.07.01.md), [validation record](docs/VALIDATION_01.07.01.md) and [commit notes](docs/COMMIT_NOTES_01.07.01.md)
+- [Game commands and API examples](#commands) and [upgrade and rollback](docs/CONFIGURATION.md#upgrading-to-010701)
+- [User Management](docs/USER_MANAGEMENT.md), [password API](docs/API_PASSWORDS.md), [web file security](docs/WEB_FILE_SECURITY.md) and [database startup](docs/DATABASE_STARTUP.md)
 
 ## Community and support
 
@@ -37,13 +35,13 @@ The first milestone addresses database migration coverage, port demand, repeatab
 The repository publishes one combined API and web image:
 
 ```bash
-docker pull ghcr.io/paulkakell/sovereign-conquest:01.07.00
+docker pull ghcr.io/paulkakell/sovereign-conquest:01.07.01
 docker pull ghcr.io/paulkakell/sovereign-conquest:main
 ```
 
-`01.07.00` is the release image tag, available only after all release gates pass. `v01.06.13` remains the rollback source baseline. Read the moderation-aware rollback procedure before downgrading. The `main` tag moves after a validated push to the default branch. For the strongest reproducibility guarantee, set `SC_IMAGE` to a verified image digest.
+`01.07.01` is the release image tag, available only after all release gates pass. Keep the previous `v01.07.00` digest only for emergency rollback. Stop all older API processes before starting the new version. The `main` tag moves after a validated push to the default branch. For the strongest reproducibility guarantee, set `SC_IMAGE` to a verified image digest.
 
-The publication workflow scans and smoke-tests the built image before moving public tags. It also emits a source-SHA tag and provenance attestation. See the [container security review](docs/SECURITY_REVIEW_01.06.06.md) for the reported CVEs and verification policy.
+The publication workflow scans and smoke-tests the built image, checks the published configuration against that image and promotes the registry manifest by digest. It also emits a source SHA tag and provenance attestation.
 
 ## Architecture
 
@@ -54,6 +52,16 @@ The publication workflow scans and smoke-tests the built image before moving pub
 - Per-player discovery, market intelligence, planets, corporations, mines, seasons, messaging, and events
 
 Every state-changing game action is validated on the server and applied through database transactions. Client-provided outcomes are never authoritative.
+
+```mermaid
+flowchart TD
+    Browser -->|Authenticated command| API
+    API -->|Command transaction| DB[(PostgreSQL)]
+    Worker[API timers] -->|Try job lock| Due{Job due?}
+    Due -->|Yes| Update[Apply work and advance deadline]
+    Update -->|One transaction| DB
+    Due -->|No| Wait[Wait for next check]
+```
 
 ## Command pane
 
@@ -117,7 +125,7 @@ The former standalone `web` service has been removed. Use `docker compose logs a
 A local source build remains available outside Compose:
 
 ```bash
-docker build -t sovereign-conquest:01.07.00 .
+docker build -t sovereign-conquest:01.07.01 .
 ```
 
 The combined image serves the API and web UI on port 8080. Production mode rejects weak secrets and database connections without transport verification.
@@ -176,6 +184,34 @@ RANKINGS
 SEASON
 ```
 
+### Trading, chat and XP
+
+A port's `BUY` label means it buys from you. For example, take ore to a buyer
+and run `TRADE SELL ORE 1`. If its storage is full, the next enabled port tick
+consumes stock and makes room again. A `SELL` port restocks for your next
+`TRADE BUY ORE 1`. Each order uses the unit quote at the start of the trade
+for every unit, including any event modifier.
+
+Authenticated clients send JSON to `POST /api/command` with
+`Authorization: Bearer <token>`. Examples for a player already in a corporation
+or carrying ore at a buyer follow.
+
+| Command | JSON request | Successful result |
+| --- | --- | --- |
+| `TRADE SELL ORE 1` | `{"type":"TRADE","action":"SELL","commodity":"ORE","quantity":1}` | Sell one unit and gain 15 XP |
+| `CORP SAY Meet at port` | `{"type":"CORP","action":"SAY","text":"Meet at port"}` | One CORP log per current member, including the sender |
+| `CORP INFO` | `{"type":"CORP","action":"INFO"}` | Read the corporation summary for zero turns and zero XP |
+
+Members can retrieve recent entries through `GET /api/state`. A failed delivery
+rolls back the message and logs together. Check the response's `ok` field
+before treating a command as successful.
+
+Successful scans and moves earn 10 XP. Planet colonization earns 120, citadel
+upgrades 60, and loading or unloading 12. Mine deployment earns 25 and sweeping
+earns 20. Paid ship purchases earn 30, sales 10 and upgrades 12. Information,
+corporation actions, free starter ship selection and rejected actions earn zero.
+Existing XP and ranks are retained.
+
 ## User Management
 
 Sign in as an administrator and finish any required password change. Click
@@ -197,6 +233,9 @@ examples, security behavior and rollback guide](docs/USER_MANAGEMENT.md).
 ## Validation
 
 ```bash
+# Use Go 1.27.5 and set SC_TEST_DATABASE_URL to a disposable PostgreSQL 16 database.
+python3 scripts/go_builder.py
+node --test scripts/*.test.cjs
 cd server
 go mod verify
 go test -count=1 ./...
@@ -205,7 +244,7 @@ go vet ./...
 go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
 "$(go env GOPATH)/bin/govulncheck" ./...
 cd ..
-python3 -m unittest discover -s scripts -p 'test_compose_config.py' -v
+python3 -m unittest discover -s scripts -p 'test_*.py' -v
 docker build --pull -t sovereign-conquest:validation .
 docker build --pull -t sovereign-conquest-api:validation ./server
 docker build --pull -t sovereign-conquest-web:validation ./web
