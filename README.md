@@ -1,13 +1,25 @@
 # Sovereign Conquest
 
-Sovereign Conquest is a turn-based browser game built around an authoritative Go command engine, PostgreSQL state, and a single-page web client. This source version is **v01.09.01**.
+Sovereign Conquest is a turn-based browser game built around an authoritative Go command engine, PostgreSQL state, and a single-page web client. This source version is **v01.10.00**.
+
+## New pilot? Start here
+
+[Practice your first delivery](https://sovereignconquest.org/docs/#practice) without signing in.
+In the portal, expand **Your first trade** above **Travel**. It opens the relevant
+controls and leaves each order to you. The [player guide](docs/PLAYER_GUIDE.md)
+covers the first run, ship choices, colony income, teamwork and recovery.
+
+Scan your starting port, fly empty and scan another port. Once **Intel → Trade
+routes** finds a buyer, write down the path. Buy a few units at the supplier,
+deliver them and check the change in credits. A port marked **SELL** supplies
+you. A port marked **BUY** is your customer.
 
 ## Website and game
 
 | Service | Address | Docker image on GitHub Container Registry |
 | --- | --- | --- |
-| Public website | [sovereignconquest.org](https://sovereignconquest.org/) | [sovereign-conquest-site:01.00.00](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest-site) and [anonymous mirror](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest?tag=site-01.00.00) |
-| Game portal | [portal.sovereignconquest.org](https://portal.sovereignconquest.org/) | [sovereign-conquest:01.09.01](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest?tag=01.09.01) |
+| Public website | [sovereignconquest.org](https://sovereignconquest.org/) | [sovereign-conquest-site:01.01.00](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest-site) and [anonymous mirror](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest?tag=site-01.01.00) |
+| Game portal | [portal.sovereignconquest.org](https://portal.sovereignconquest.org/) | [sovereign-conquest:01.10.00](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest?tag=01.10.00) |
 
 The [website](public-site/) serves the introduction, [public roadmap](https://sovereignconquest.org/roadmap/) and [documentation](https://sovereignconquest.org/docs/) from a separate container. It has its own version and release cycle. The site holds no player sessions or game credentials. The portal serves the game client and API.
 
@@ -20,16 +32,14 @@ curl -fsS http://127.0.0.1:3001/healthz
 
 ## Current game release
 
-**01.09.01 fixes database startup for deployments without a checkout.** The
+**01.10.00 adds a guided first trade, clearer port quotes and task-based Help.**
+Gameplay rules and the database schema are unchanged from 01.09.01.
+
+The
 PostgreSQL image includes its startup and health scripts. When upgrading an
 existing stack, keep the database storage and remove any old script mount
 at `/opt/sc-db`. Follow the [Dockhand instructions](docs/DATABASE_STARTUP.md#upgrade-an-existing-dockhand-stack)
 before redeploying.
-
-New players start in a protected sector with a port and an exit. Use **Travel**
-to scan, open **Trade** for a quote and **My map** to see discovered routes.
-Share a scan with your corporation or transfer a personally owned planet
-after reviewing the recipient and cargo.
 
 **Upgrading an existing game requires a tested PostgreSQL backup.** When upgrading from before 01.09.00, a planet
 with both owner fields populated becomes corporate, with its original player
@@ -39,7 +49,7 @@ before migration. For rollback, restore the pre-upgrade database too.
 - [Player guide](docs/PLAYER_GUIDE.md), [corporations and planet transfers](docs/CORPORATIONS.md) and [intelligence and ships](docs/INTELLIGENCE.md)
 - [Configuration and production TLS](docs/CONFIGURATION.md), [database startup](docs/DATABASE_STARTUP.md), [migrations and reset procedures](docs/MIGRATIONS.md) and [operator checks](docs/OPERATIONS.md)
 - [Command API and ledger](docs/COMMANDS.md), [User Management](docs/USER_MANAGEMENT.md), [password API](docs/API_PASSWORDS.md) and [web file security](docs/WEB_FILE_SECURITY.md)
-- [01.09.01 release notes](docs/RELEASE_NOTES_01.09.01.md) and [01.09.00 feature release](docs/RELEASE_NOTES_01.09.00.md)
+- [01.10.00 release notes](docs/RELEASE_NOTES_01.10.00.md) and [website 01.01.00 notes](docs/RELEASE_NOTES_site_01.01.00.md)
 
 ## Community and support
 
@@ -65,9 +75,9 @@ The game and its bundled PostgreSQL 16 service use two tags in the same package.
 The third image serves the independent website.
 
 ```bash
-docker pull ghcr.io/paulkakell/sovereign-conquest:01.09.01
-docker pull ghcr.io/paulkakell/sovereign-conquest:db-01.09.01
-docker pull ghcr.io/paulkakell/sovereign-conquest:site-01.00.00
+docker pull ghcr.io/paulkakell/sovereign-conquest:01.10.00
+docker pull ghcr.io/paulkakell/sovereign-conquest:db-01.10.00
+docker pull ghcr.io/paulkakell/sovereign-conquest:site-01.01.00
 ```
 
 Use the numbered tags after publication or pin verified digests with `SC_IMAGE`
@@ -87,9 +97,12 @@ Every state-changing game action is validated on the server and applied through 
 
 ```mermaid
 flowchart TD
+    Practice[Public practice flight] --> Example[Local example only]
+    Guide[In-game guide] -->|Open panel| Controls
     Terminal --> Parse[Command builder]
     Controls --> Parse
-    Parse --> Preview[Preview costs and known risks]
+    Parse -->|Reviewed orders| Preview[Preview costs and known risks]
+    Parse -->|Immediate actions such as SCAN| Auth
     Preview --> Confirm[Confirm command with receipt ID]
     Confirm --> Auth[Check session and player]
     Auth --> Action[Lock, recheck quote and apply action]
@@ -120,7 +133,7 @@ changing the database name, role or password. Keep the existing data volume.
 For a **new** local installation, save [docker-compose.yml](docker-compose.yml)
 and [.env.example](.env.example) in the same directory. Compose pulls both
 images from GHCR. Existing installations should follow the
-[upgrade procedure](docs/CONFIGURATION.md#upgrading-to-010901) instead.
+[upgrade procedure](docs/CONFIGURATION.md#upgrading-to-011000) instead.
 
 ```bash
 cp .env.example .env
@@ -148,8 +161,8 @@ The former standalone `web` service has been removed. Use `docker compose logs a
 A local source build remains available outside Compose:
 
 ```bash
-docker build -t sovereign-conquest:01.09.01 .
-docker build -t sovereign-conquest:db-01.09.01 ./docker/db
+docker build -t sovereign-conquest:01.10.00 .
+docker build -t sovereign-conquest:db-01.10.00 ./docker/db
 ```
 
 The combined image serves the API and web UI on port 8080. Production mode rejects weak secrets and database connections without transport verification.
@@ -184,6 +197,7 @@ formats remain compatible.
 ## Commands
 
 ```text
+HELP
 SCAN
 MOVE <sector>
 TRADE <BUY|SELL> <ORE|ORGANICS|EQUIPMENT> <quantity>
@@ -215,6 +229,7 @@ CORP LEAVE
 CORP SAY <message>
 CORP DEPOSIT <credits>
 CORP WITHDRAW <credits>
+MINE INFO
 MINE DEPLOY <quantity>
 MINE SWEEP
 SHIPYARD

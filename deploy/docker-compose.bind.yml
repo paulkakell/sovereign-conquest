@@ -1,8 +1,8 @@
-# Deployment configuration 01.09.01. Use as a standalone Compose file.
+# Deployment configuration 01.10.00. Use as a standalone Compose file.
 name: conquest
 services:
   db:
-    image: "${SC_DB_IMAGE:-ghcr.io/paulkakell/sovereign-conquest:db-01.09.01}"
+    image: "${SC_DB_IMAGE:-ghcr.io/paulkakell/sovereign-conquest:db-01.10.00}"
     pull_policy: "${SC_PULL_POLICY:-always}"
     restart: unless-stopped
     environment:
@@ -23,7 +23,7 @@ services:
       - net_internal
 
   api:
-    image: "${SC_IMAGE:-ghcr.io/paulkakell/sovereign-conquest:01.09.01}"
+    image: "${SC_IMAGE:-ghcr.io/paulkakell/sovereign-conquest:01.10.00}"
     pull_policy: "${SC_PULL_POLICY:-always}"
     restart: unless-stopped
     init: true
