@@ -2,8 +2,10 @@
 """Fail closed on unexpected API runtime contents or container vulnerabilities."""
 
 import argparse
+import hashlib
 import json
 import pathlib
+import re
 import struct
 import subprocess
 import sys
@@ -123,17 +125,65 @@ def check_inventory(config, archive):
     return {"files": len(members), "elf_files": elf_files, "user": config["User"], "status": "passed"}
 
 
+def saved_config_digest(archive):
+    """Hash the exact config bytes. Docker's local ID can be a manifest digest."""
+    files = {}
+    for member in archive.getmembers():
+        name = str(pathlib.PurePosixPath(member.name))
+        require(name not in files, f"Duplicate saved image member: {name}")
+        files[name] = member
+
+    def read(name):
+        member = files.get(name)
+        require(member is not None and member.isfile() and member.size <= 4 * 1024 * 1024,
+                f"Missing or invalid saved image metadata: {name}")
+        with archive.extractfile(member) as stream:
+            return stream.read()
+
+    def blob(digest):
+        require(isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest),
+                "Invalid saved image digest")
+        data = read("blobs/sha256/" + digest[7:])
+        require(hashlib.sha256(data).hexdigest() == digest[7:], "Saved image blob digest mismatch")
+        return json.loads(data)
+
+    # Docker save normally includes manifest.json in both classic and OCI archives.
+    # Follow the OCI index when the compatibility entry is absent.
+    if "manifest.json" in files:
+        images = json.loads(read("manifest.json"))
+        require(isinstance(images, list) and len(images) == 1, "Expected one saved image")
+        config = images[0].get("Config", "")
+        require(re.fullmatch(r"(?:blobs/sha256/[0-9a-f]{64}|[0-9a-f]{64}\.json)", config),
+                "Invalid saved configuration path")
+        data = read(config)
+        digest = hashlib.sha256(data).hexdigest()
+        require(digest == pathlib.PurePosixPath(config).stem, "Saved configuration digest mismatch")
+        return "sha256:" + digest
+
+    manifests = json.loads(read("index.json")).get("manifests", [])
+    require(len(manifests) == 1, "Expected one OCI image manifest")
+    manifest = blob(manifests[0].get("digest"))
+    digest = manifest.get("config", {}).get("digest")
+    blob(digest)
+    return digest
+
+
 def inspect_image(image):
     inspection = json.loads(subprocess.check_output(["docker", "image", "inspect", image], text=True))
     require(len(inspection) == 1, "Expected exactly one image")
-    container = subprocess.check_output(["docker", "create", image], text=True).strip()
+    image_id = inspection[0]["Id"]
+    container = subprocess.check_output(["docker", "create", image_id], text=True).strip()
     try:
         with tempfile.TemporaryDirectory(prefix="sc-inventory-") as directory:
             output = pathlib.Path(directory) / "runtime.tar"
             subprocess.run(["docker", "export", "--output", str(output), container], check=True)
             with tarfile.open(output, mode="r:") as archive:
                 result = check_inventory(inspection[0]["Config"], archive)
-            result.update({"image": image, "image_id": inspection[0]["Id"]})
+            saved = pathlib.Path(directory) / "image.tar"
+            subprocess.run(["docker", "image", "save", "--output", str(saved), image_id], check=True)
+            with tarfile.open(saved, mode="r:") as archive:
+                config_digest = saved_config_digest(archive)
+            result.update({"image": image, "image_id": image_id, "config_digest": config_digest})
             print(json.dumps(result, indent=2))
     finally:
         subprocess.run(["docker", "rm", "--force", container], check=True, stdout=subprocess.DEVNULL)

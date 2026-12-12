@@ -10,6 +10,9 @@ on:
       - 'compose-*'
   workflow_dispatch:
 
+env:
+  GOTOOLCHAIN: local
+
 permissions:
   contents: read
 
@@ -39,11 +42,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check Go builder versions
+        id: builder
+        run: python3 scripts/go_builder.py >> "$GITHUB_OUTPUT"
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: 1.27.1
+          go-version: ${{ steps.builder.outputs.version }}
           cache-dependency-path: server/go.sum
+
+      - name: Test builder version policy
+        run: python3 -m unittest discover -s scripts -p 'test_go_builder.py' -v
 
       - name: Verify JavaScript syntax
         run: |

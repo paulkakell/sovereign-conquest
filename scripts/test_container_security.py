@@ -1,6 +1,7 @@
 """Exercise real tar inventory and vulnerability policy failure modes."""
 
 import copy
+import hashlib
 import importlib.util
 import io
 import json
@@ -176,6 +177,45 @@ class InventoryTests(unittest.TestCase):
                     self.check()
 
 
+class SavedConfigTests(unittest.TestCase):
+    config = b'{"architecture":"amd64","os":"linux"}\n'
+    digest = hashlib.sha256(config).hexdigest()
+
+    def check(self, files):
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode="w") as archive:
+            for name, content in files.items():
+                info = tarfile.TarInfo(name)
+                info.size = len(content)
+                archive.addfile(info, io.BytesIO(content))
+        data.seek(0)
+        with tarfile.open(fileobj=data) as archive:
+            return security.saved_config_digest(archive)
+
+    def test_docker_save_hashes_raw_config_in_both_layouts(self):
+        for name in (self.digest + ".json", "blobs/sha256/" + self.digest):
+            with self.subTest(name=name):
+                manifest = json.dumps([{"Config": name}]).encode()
+                self.assertEqual(self.check({"manifest.json": manifest, name: self.config}), "sha256:" + self.digest)
+                with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                    self.check({"manifest.json": manifest, name: self.config.rstrip()})
+
+    def test_oci_index_verifies_manifest_and_configuration(self):
+        manifest = json.dumps({"config": {"digest": "sha256:" + self.digest}}).encode()
+        digest = hashlib.sha256(manifest).hexdigest()
+        files = {"index.json": json.dumps({"manifests": [{"digest": "sha256:" + digest}]}).encode(),
+                 "blobs/sha256/" + digest: manifest, "blobs/sha256/" + self.digest: self.config}
+        self.assertEqual(self.check(files), "sha256:" + self.digest)
+        for name in ("blobs/sha256/" + digest, "blobs/sha256/" + self.digest):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "digest mismatch"):
+                self.check({**files, name: b"{}"})
+
+    def test_ambiguous_or_invalid_metadata_fails(self):
+        for manifest in ([], [{}, {}], [{"Config": "../outside"}], [{"Config": self.digest + ".json"}]):
+            with self.subTest(manifest=manifest), self.assertRaises(ValueError):
+                self.check({"manifest.json": json.dumps(manifest).encode()})
+
+
 class VulnerabilityTests(unittest.TestCase):
     def report(self, vulnerabilities):
         return {"SchemaVersion": 2, "ArtifactType": "container_image", "ArtifactName": "test:latest",
@@ -211,20 +251,33 @@ class VulnerabilityTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("jq"), "The publication workflow requires jq")
 class PublicationWorkflowTests(unittest.TestCase):
-    def run_publication(self, local_id=None, remote_id=None, registry_digest=None):
+    config_digest = "sha256:" + "a" * 64
+    manifest_id = "sha256:" + "b" * 64
+    docker_manifest = "application/vnd.docker.distribution.manifest.v2+json"
+    oci_manifest = "application/vnd.oci.image.manifest.v1+json"
+
+    def run_publication(self, local_id=None, remote_id=None, registry_digest=None, classic=False,
+                        media_type=oci_manifest, changed_tag=None, missing_config=False):
         repo = pathlib.Path(__file__).resolve().parents[1]
         workflow = (repo / ".github/workflows/publish-ghcr.yml").read_text()
         step = workflow.split("      - name: Push validated release image\n", 1)[1]
         step = step.split("\n      - name:", 1)[0]
         block = step.split("        run: |\n", 1)[1]
         shell = "\n".join(line[10:] for line in block.splitlines())
-        validated_id = "sha256:" + "a" * 64
-        expected_digest = "sha256:" + "b" * 64
+        validated_id = self.config_digest if classic else self.manifest_id
+        manifest = json.dumps({"schemaVersion": 2, "mediaType": media_type,
+                               "config": {"digest": remote_id or self.config_digest},
+                               "layers": [{"digest": "sha256:" + "e" * 64}]})
+        expected_digest = "sha256:" + hashlib.sha256(manifest.encode()).hexdigest()
         with tempfile.TemporaryDirectory(prefix="sc-publication-test-") as directory:
             root = pathlib.Path(directory)
             evidence = root / "container-security"
             evidence.mkdir()
-            (evidence / "combined-inventory.json").write_text(json.dumps({"image_id": validated_id}))
+            inventory = {"image_id": validated_id}
+            if not missing_config:
+                inventory["config_digest"] = self.config_digest
+            (evidence / "combined-inventory.json").write_text(json.dumps(inventory))
+            (root / "docker-calls").touch()
             docker = root / "docker"
             docker.write_text("""#!/usr/bin/env python3
 import json
@@ -237,13 +290,16 @@ if args[:2] == ["image", "inspect"]:
     print(os.environ["MOCK_LOCAL_ID"])
 elif args[:3] == ["buildx", "imagetools", "inspect"]:
     if args[-1] == "--raw":
-        print(json.dumps({"schemaVersion": 2, "config": {"digest": os.environ["MOCK_REMOTE_ID"]}}))
+        sys.stdout.write(os.environ["MOCK_MANIFEST"])
     else:
-        print(json.dumps({"digest": os.environ["MOCK_REGISTRY_DIGEST"]}))
+        digest = os.environ["MOCK_REGISTRY_DIGEST"]
+        if args[3] == os.environ["MOCK_CHANGED_TAG"]:
+            digest = "sha256:" + "d" * 64
+        print(json.dumps({"digest": digest}))
 elif args[0] == "push":
     # Docker quiet mode prints the image reference, not the manifest digest.
     print(args[-1])
-elif args[0] != "tag":
+elif args[:3] != ["buildx", "imagetools", "create"]:
     sys.exit("Unexpected Docker command: " + repr(args))
 """)
             docker.chmod(0o755)
@@ -255,7 +311,8 @@ elif args[0] != "tag":
                 "GITHUB_OUTPUT": str(root / "github-output"),
                 "MOCK_DOCKER_LOG": str(root / "docker-calls"),
                 "MOCK_LOCAL_ID": local_id or validated_id,
-                "MOCK_REMOTE_ID": remote_id or validated_id,
+                "MOCK_MANIFEST": manifest,
+                "MOCK_CHANGED_TAG": changed_tag or "",
                 "MOCK_REGISTRY_DIGEST": registry_digest or expected_digest,
             })
             process = subprocess.run(["bash", "-c", shell], cwd=root, env=env, text=True, capture_output=True)
@@ -265,43 +322,70 @@ elif args[0] != "tag":
             return process, calls, outputs, published
 
     def test_push_reference_output_is_ignored_and_registry_digest_is_published(self):
-        process, calls, outputs, published = self.run_publication()
-        self.assertEqual(process.returncode, 0, process.stderr)
-        digest = "sha256:" + "b" * 64
-        self.assertEqual(outputs, f"digest={digest}\n")
-        self.assertEqual(published, f"ghcr.io/example/sovereign-conquest@{digest}\n")
-        pushes = [call[-1] for call in calls if call[0] == "push"]
-        self.assertEqual(pushes, ["ghcr.io/example/sovereign-conquest:sha-abc123",
-                                 "ghcr.io/example/sovereign-conquest:01.06.06",
-                                 "ghcr.io/example/sovereign-conquest:main"])
-        raw_index = next(index for index, call in enumerate(calls) if call[-1] == "--raw")
-        tag_index = next(index for index, call in enumerate(calls) if call[0] == "tag")
-        self.assertLess(raw_index, tag_index)
+        image = "ghcr.io/example/sovereign-conquest"
+        for classic, kind in ((True, self.docker_manifest), (False, self.oci_manifest)):
+            with self.subTest(classic=classic):
+                process, calls, outputs, published = self.run_publication(classic=classic, media_type=kind)
+                self.assertEqual(process.returncode, 0, process.stderr)
+                raw_index = next(index for index, call in enumerate(calls) if call[-1] == "--raw")
+                ref = calls[raw_index][3]
+                self.assertTrue(ref.startswith(image + "@sha256:"))
+                self.assertEqual(outputs, f"digest={ref.split('@')[1]}\n")
+                self.assertEqual(published, ref + "\n")
+                self.assertEqual([call[-1] for call in calls if call[0] == "push"], [image + ":sha-abc123"])
+                for offset, tag in ((1, "01.06.06"), (3, "main")):
+                    self.assertEqual(calls[raw_index + offset], [
+                        "buildx", "imagetools", "create", "--prefer-index=false", "--tag", image + ":" + tag, ref])
+                    self.assertEqual(calls[raw_index + offset + 1][:4], [
+                        "buildx", "imagetools", "inspect", image + ":" + tag])
 
     def test_registry_configuration_mismatch_blocks_release_aliases(self):
-        process, calls, outputs, published = self.run_publication(remote_id="sha256:" + "c" * 64)
+        # Matching the Docker 29 local image ID alone must never satisfy this check.
+        process, calls, outputs, published = self.run_publication(remote_id=self.manifest_id)
         self.assertNotEqual(process.returncode, 0)
         self.assertIn("does not match", process.stderr)
         self.assertEqual([call[-1] for call in calls if call[0] == "push"],
                          ["ghcr.io/example/sovereign-conquest:sha-abc123"])
-        self.assertFalse(any(call[0] == "tag" for call in calls))
+        self.assertFalse(any("create" in call for call in calls))
         self.assertEqual(outputs + published, "")
 
     def test_invalid_registry_digest_blocks_release_aliases(self):
-        for digest in ("not-a-digest", "sha256:1234", "ghcr.io/example/image:tag"):
+        for digest in ("not-a-digest", "sha256:1234", "ghcr.io/example/image:tag", "sha256:" + "c" * 64):
             with self.subTest(digest=digest):
                 process, calls, outputs, published = self.run_publication(registry_digest=digest)
                 self.assertNotEqual(process.returncode, 0)
                 self.assertEqual([call[-1] for call in calls if call[0] == "push"],
                                  ["ghcr.io/example/sovereign-conquest:sha-abc123"])
-                self.assertFalse(any(call[0] == "tag" for call in calls))
+                self.assertFalse(any("create" in call for call in calls))
                 self.assertEqual(outputs + published, "")
 
     def test_changed_local_image_blocks_every_push(self):
         process, calls, outputs, published = self.run_publication(local_id="sha256:" + "d" * 64)
         self.assertNotEqual(process.returncode, 0)
-        self.assertFalse(any(call[0] in {"tag", "push"} for call in calls))
+        self.assertFalse(any(call[0] in {"tag", "push"} or "create" in call for call in calls))
         self.assertEqual(outputs + published, "")
+
+    def test_missing_configuration_blocks_every_push(self):
+        process, calls, outputs, published = self.run_publication(missing_config=True)
+        self.assertNotEqual(process.returncode, 0)
+        self.assertFalse(calls)
+        self.assertEqual(outputs + published, "")
+
+    def test_index_instead_of_single_manifest_blocks_promotion(self):
+        process, calls, outputs, published = self.run_publication(media_type="application/vnd.oci.image.index.v1+json")
+        self.assertNotEqual(process.returncode, 0)
+        self.assertFalse(any("create" in call for call in calls))
+        self.assertEqual(outputs + published, "")
+
+    def test_tag_mismatch_stops_before_next_tag_or_attestation(self):
+        for tag, count in (("01.06.06", 1), ("main", 2)):
+            with self.subTest(tag=tag):
+                process, calls, outputs, published = self.run_publication(
+                    changed_tag="ghcr.io/example/sovereign-conquest:" + tag)
+                self.assertNotEqual(process.returncode, 0)
+                self.assertIn("does not match", process.stderr)
+                self.assertEqual(sum("create" in call for call in calls), count)
+                self.assertEqual(outputs + published, "")
 
 
 if __name__ == "__main__":

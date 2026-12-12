@@ -26,6 +26,7 @@ func TestGHCRPublishWorkflowBuildsAndValidatesReleaseImage(t *testing.T) {
 		"name: Publish GHCR Image",
 		"workflow_dispatch:",
 		"branches: [main]",
+		"if: github.ref == 'refs/heads/main'",
 		"version=\"$(tr -d '\\r\\n' < VERSION)\"",
 		"image=\"ghcr.io/${GITHUB_REPOSITORY,,}\"",
 		"actions/checkout@v5",
@@ -34,8 +35,6 @@ func TestGHCRPublishWorkflowBuildsAndValidatesReleaseImage(t *testing.T) {
 		"docker/build-push-action@v6",
 		"context: .",
 		"file: ./Dockerfile",
-		"docker tag \"$candidate\" \"$IMAGE:main\"",
-		"docker tag \"$candidate\" \"$IMAGE:$VERSION\"",
 		"${{ steps.release.outputs.image }}:sha-${{ steps.release.outputs.short_sha }}",
 		"actions/attest-build-provenance@v4",
 		"aquasecurity/trivy-action@v0.36.0",
@@ -53,14 +52,14 @@ func TestGHCRPublishWorkflowBuildsAndValidatesReleaseImage(t *testing.T) {
 		"docker buildx imagetools inspect \"$candidate\" --format '{{json .Manifest}}'",
 		"digest=\"$(jq -er '.digest' container-security/published-descriptor.json)\"",
 		"docker buildx imagetools inspect \"$IMAGE@$digest\" --raw",
-		"'.config.digest == $validated_id' container-security/published-manifest.json",
+		"config_digest=\"$(jq -er '.config_digest' container-security/combined-inventory.json)\"",
 	} {
 		if !strings.Contains(workflow, want) {
 			t.Fatalf("GHCR publish workflow missing %q", want)
 		}
 	}
 
-	for _, forbidden := range []string{"push: true", "ignore-unfixed: true", "continue-on-error: true", "docker push --quiet"} {
+	for _, forbidden := range []string{"push: true", "ignore-unfixed: true", "continue-on-error: true", "docker push --quiet", "docker tag \"$candidate\""} {
 		if strings.Contains(workflow, forbidden) {
 			t.Fatalf("publish workflow permits unsafe pre-validation behavior: %q", forbidden)
 		}
@@ -69,6 +68,7 @@ func TestGHCRPublishWorkflowBuildsAndValidatesReleaseImage(t *testing.T) {
 	// Publication must consume the validated image instead of rebuilding after checks.
 	previous := -1
 	for _, step := range []string{
+		"python3 scripts/go_builder.py",
 		"- name: Build combined release candidate",
 		"- name: Build standalone API release candidate",
 		"- name: Verify both API runtime inventories",
@@ -94,10 +94,13 @@ func TestGHCRPublishWorkflowBuildsAndValidatesReleaseImage(t *testing.T) {
 		"docker push \"$candidate\"",
 		"docker buildx imagetools inspect \"$candidate\"",
 		"docker buildx imagetools inspect \"$IMAGE@$digest\" --raw",
-		"'.config.digest == $validated_id'",
-		"docker tag \"$candidate\" \"$IMAGE:$VERSION\"",
-		"docker push \"$IMAGE:$VERSION\"",
-		"docker push \"$IMAGE:main\"",
+		"sha256sum --check -",
+		".config.digest == $expected",
+		"for tag in \"$VERSION\" main",
+		"docker buildx imagetools create --prefer-index=false --tag \"$IMAGE:$tag\" \"$IMAGE@$digest\"",
+		"docker buildx imagetools inspect \"$IMAGE:$tag\"",
+		"if [[ \"$alias_digest\" != \"$digest\" ]]",
+		"echo \"digest=$digest\" >> \"$GITHUB_OUTPUT\"",
 	} {
 		index := strings.Index(workflow, command)
 		if index <= previous {
