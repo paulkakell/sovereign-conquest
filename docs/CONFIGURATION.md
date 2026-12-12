@@ -1,6 +1,6 @@
 # Sovereign Conquest Configuration
 
-This guide describes the configuration contract for version 01.07.00.
+This guide describes the configuration contract for version 01.07.01.
 
 Web files must remain beneath `WEB_ROOT`. Version 01.06.11 rejects escaping or
 absolute symlinks, including indexes and SPA fallback pages. Safe relative links
@@ -10,7 +10,7 @@ continue to work. See [web file security and examples](WEB_FILE_SECURITY.md).
 
 `docker-compose.yml` is a local-development profile. It pulls the combined API and web image from GHCR and does not contain Docker build definitions. PostgreSQL remains a separate service on the internal Compose network.
 
-Both profiles default to `ghcr.io/paulkakell/sovereign-conquest:01.07.00`. Use that tag only after publication gates pass. A verified digest gives immutable image identity; the publication workflow can refresh a version tag when rebuilding its base images. `main` remains an explicit opt-in moving tag.
+Both profiles default to `ghcr.io/paulkakell/sovereign-conquest:01.07.01`. Use that tag only after publication gates pass. A verified digest gives immutable image identity; the publication workflow can refresh a version tag when rebuilding its base images. `main` remains an explicit opt-in moving tag.
 
 The Compose profile uses local database transport and publishes loopback-only development ports. Do not expose it directly to the public Internet.
 
@@ -21,8 +21,8 @@ The active GHCR workflow publishes:
 | Tag | Purpose |
 |---|---|
 | `main` | Moving image for the current default branch |
-| `01.07.00` | Release image; published after successful release gates |
-| `sha-<source-sha>` | Source-specific traceability |
+| `01.07.01` | Release image; published after successful release gates |
+| `sha-<first-12-commit-characters>` | Source-specific traceability |
 
 The candidate image is scanned and smoke-tested against fresh PostgreSQL before public tags move. The same validated image is pushed and attested. Scans include unfixed vulnerabilities and explicitly reject every CVE listed in the 01.06.06 security review, regardless of severity.
 
@@ -30,7 +30,7 @@ The candidate image is scanned and smoke-tested against fresh PostgreSQL before 
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `SC_IMAGE` | `ghcr.io/paulkakell/sovereign-conquest:01.07.00` | Combined API and web image |
+| `SC_IMAGE` | `ghcr.io/paulkakell/sovereign-conquest:01.07.01` | Combined API and web image |
 | `SC_PULL_POLICY` | `always` | Pull on startup; use `missing` for cached releases or `never` for an already loaded local image |
 | `WEB_PORT` | `3000` | Browser-facing host port |
 | `API_PORT` | `8080` | Compatibility host port for direct API access |
@@ -184,7 +184,25 @@ Set `TRUST_PROXY_HEADERS=true` only when every request reaches the API through a
 
 Numeric parse errors currently fall back to application defaults; supply whole numbers rather than unit suffixes. Recreate the API after editing these values.
 
-Port, planet, and event jobs use PostgreSQL advisory locks to prevent overlapping transactions. Those locks do not prevent staggered replicas from applying the same scheduled interval more than once. Run one API replica until durable scheduling is implemented; see [CR-02](CODE_REVIEW_01.06.04.md#cr-02-per-invocation-locks-do-not-prevent-duplicate-scheduled-intervals).
+Port, planet, event and Protectorate timers share PostgreSQL job deadlines.
+Keep the same intervals on all replicas. The first check runs after one interval.
+After downtime, a due job applies one update and resumes its cadence. It skips
+older missed ticks. A change of interval is measured from the last processed
+deadline. The job lock, game changes and deadline advance share a transaction.
+An error leaves the interval eligible for retry.
+
+For example, with `PORT_TICK_SECONDS=60`, a worker starting three seconds after
+another will see its completed update and wait for the next minute. With
+`PORT_TICK_SECONDS=0` on every worker, buyers and sellers stop regenerating.
+Check enabled jobs after the first interval with this read-only query.
+
+```sql
+SELECT name, interval_seconds, next_due_at FROM scheduled_jobs ORDER BY name;
+```
+
+A disabled job can retain an old row. Investigate repeated `scheduled task failed`
+errors or stale deadlines for enabled jobs. The structured `task` field identifies
+the job. Turn regeneration remains tied to player activity.
 
 ## Compose service settings
 
@@ -254,7 +272,37 @@ Compose no longer consumes build arguments. Manual `docker build` operations con
 | `GONOSUMDB` | Checksum exclusions for private modules |
 | `SC_BUILD_DNS` | Optional build-time resolver override |
 
+## Upgrading to 01.07.01
+
+1. Back up PostgreSQL and record the running image digest and settings. Keep the existing database, project name, volumes and secrets.
+2. Update any existing `SC_IMAGE` override to the verified digest or `ghcr.io/paulkakell/sovereign-conquest:01.07.01`. An old override takes precedence over the new Compose default.
+3. Pull the image, stop every old API worker, then start one new API. Startup creates `scheduled_jobs` if absent. Wait for readiness before adding other replicas with identical intervals. Mixed versions can double production.
+4. Check `/api/livez`, `/api/readyz` and `/api/version`, sign in and check the game log. Confirm scheduled updates, database connectivity and your monitoring alerts.
+
+For the root profile with a running database, use the following commands.
+For the bind profile, add `--env-file .env -f deploy/docker-compose.bind.yml`
+after `docker compose` throughout and check the configured web port.
+
+```bash
+docker compose config --quiet
+docker compose pull api
+docker compose stop api
+docker compose up -d --no-deps api
+docker compose logs --tail=100 api
+docker compose exec api /app/sovereign-api healthcheck
+```
+
 ## Rollback
+
+For emergency rollback to 01.07.00, stop all new API workers and restore the
+previous configuration with the following image. Start **one API replica**.
+The previous binary ignores the new table. Keep it and all volumes intact.
+Recheck readiness, login and game state. Return to the corrected build promptly
+because the old image retains four high-severity findings and the gameplay bugs.
+
+```dotenv
+SC_IMAGE=ghcr.io/paulkakell/sovereign-conquest@sha256:d806b65a1307f3f47389a7990fcd10e51b95b0a6596cb8a118142100f4c208dd
+```
 
 Version 01.07.00 adds account moderation/session columns. Close public ingress before downgrading: 01.06.13 and older binaries do not enforce bans, suspensions or session revocation. Restore the recorded 01.06.13 image digest and prior configuration only under the maintenance procedure in [User Management](USER_MANAGEMENT.md#upgrade-and-rollback). Preserve database backups and moderation evidence; never delete volumes. Rotate JWT_SECRET and reconcile access restrictions before reopening an older release. Additive columns may remain, but older code ignores them.
 
