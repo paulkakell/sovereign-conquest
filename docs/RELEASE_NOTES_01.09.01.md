@@ -10,6 +10,9 @@ when deploying through Dockhand or another stack editor without a repository che
 | Game and API | `ghcr.io/paulkakell/sovereign-conquest:01.09.01` |
 | Local PostgreSQL 16 | `ghcr.io/paulkakell/sovereign-conquest:db-01.09.01` |
 
+The database image rebuilds the upstream `gosu` 1.20 helper with Go 1.27.5.
+It checks access to all three scripts as the PostgreSQL user during the build.
+
 The patch adds no schema migration or gameplay changes. The separate public
 website stays on 01.00.00 and may still link to the 01.09.00 game package
 until its next release. Production deployments using external
