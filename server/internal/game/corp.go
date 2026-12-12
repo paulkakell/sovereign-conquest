@@ -59,10 +59,14 @@ func corpInfo(ctx context.Context, tx pgx.Tx, p Player) (phase2Result, error) {
 	}
 
 	var members int
-	_ = tx.QueryRow(ctx, "SELECT COUNT(1) FROM corp_members WHERE corp_id=$1", p.CorpID).Scan(&members)
+	if err := tx.QueryRow(ctx, "SELECT COUNT(1) FROM corp_members WHERE corp_id=$1", p.CorpID).Scan(&members); err != nil {
+		return phase2Result{}, err
+	}
 
 	var planets int
-	_ = tx.QueryRow(ctx, "SELECT COUNT(1) FROM planets WHERE owner_corp_id=$1", p.CorpID).Scan(&planets)
+	if err := tx.QueryRow(ctx, "SELECT COUNT(1) FROM planets WHERE owner_corp_id=$1", p.CorpID).Scan(&planets); err != nil {
+		return phase2Result{}, err
+	}
 
 	msg := strings.Join([]string{
 		fmt.Sprintf("Corporation: %s", name),
@@ -90,8 +94,11 @@ func corpCreate(ctx context.Context, tx pgx.Tx, p *Player, name string) (phase2R
 		return phase2Result{}, err
 	}
 
-	_, err = tx.Exec(ctx, "INSERT INTO corporations(id, name, credits) VALUES ($1,$2,0)", corpID, name)
+	created, err := tx.Exec(ctx, "INSERT INTO corporations(id, name, credits) VALUES ($1,$2,0) ON CONFLICT DO NOTHING", corpID, name)
 	if err != nil {
+		return phase2Result{}, err
+	}
+	if created.RowsAffected() == 0 {
 		return phase2Result{OK: false, Message: "Corporation name unavailable.", ErrorCode: "NAME_UNAVAILABLE"}, nil
 	}
 
@@ -129,8 +136,11 @@ func corpJoin(ctx context.Context, tx pgx.Tx, p *Player, name string) (phase2Res
 		return phase2Result{}, err
 	}
 
-	_, err = tx.Exec(ctx, "INSERT INTO corp_members(corp_id, player_id, role) VALUES ($1,$2,'MEMBER')", corpID, p.ID)
+	joined, err := tx.Exec(ctx, "INSERT INTO corp_members(corp_id, player_id, role) VALUES ($1,$2,'MEMBER') ON CONFLICT DO NOTHING", corpID, p.ID)
 	if err != nil {
+		return phase2Result{}, err
+	}
+	if joined.RowsAffected() == 0 {
 		return phase2Result{OK: false, Message: "Unable to join corporation.", ErrorCode: "JOIN_FAILED"}, nil
 	}
 
@@ -167,7 +177,9 @@ func corpLeave(ctx context.Context, tx pgx.Tx, p *Player) (phase2Result, error) 
 		if err != nil {
 			return phase2Result{}, err
 		}
-		_, _ = tx.Exec(ctx, "UPDATE corp_members SET role='LEADER' WHERE corp_id=$1 AND player_id=$2", corpID, newLeader)
+		if _, err := tx.Exec(ctx, "UPDATE corp_members SET role='LEADER' WHERE corp_id=$1 AND player_id=$2", corpID, newLeader); err != nil {
+			return phase2Result{}, err
+		}
 	}
 
 	_, err := tx.Exec(ctx, "DELETE FROM corp_members WHERE player_id=$1", p.ID)
@@ -177,7 +189,9 @@ func corpLeave(ctx context.Context, tx pgx.Tx, p *Player) (phase2Result, error) 
 
 	if members <= 1 {
 		// No members remain; remove corporation.
-		_, _ = tx.Exec(ctx, "DELETE FROM corporations WHERE id=$1", corpID)
+		if _, err := tx.Exec(ctx, "DELETE FROM corporations WHERE id=$1", corpID); err != nil {
+			return phase2Result{}, err
+		}
 	}
 
 	p.CorpID = ""
@@ -204,27 +218,34 @@ func corpSay(ctx context.Context, tx pgx.Tx, p Player, text string) (phase2Resul
 		return phase2Result{OK: false, Message: fmt.Sprintf("Message too long (max %d).", corpSayMaxLen), ErrorCode: "INVALID_ARGS"}, nil
 	}
 
-	_, err := tx.Exec(ctx, "INSERT INTO corp_messages(corp_id, player_id, message) VALUES ($1,$2,$3)", p.CorpID, p.ID, text)
+	saved, err := tx.Exec(ctx, "INSERT INTO corp_messages(corp_id, player_id, message) VALUES ($1,$2,$3)", p.CorpID, p.ID, text)
 	if err != nil {
 		return phase2Result{}, err
 	}
+	if saved.RowsAffected() != 1 {
+		return phase2Result{}, fmt.Errorf("corporation message was not stored")
+	}
 
+	// Deliver from one membership snapshot. No other statement may run on a
+	// pgx transaction while it is still reading a result set.
 	payload := fmt.Sprintf("[%s] %s: %s", p.CorpName, p.Username, text)
-
-	memberRows, err := tx.Query(ctx, "SELECT player_id FROM corp_members WHERE corp_id=$1", p.CorpID)
+	var complete bool
+	err = tx.QueryRow(ctx, `
+		WITH members AS (
+			SELECT player_id FROM corp_members WHERE corp_id=$1
+		), delivered AS (
+			INSERT INTO logs(player_id, kind, message)
+			SELECT player_id, 'CORP', $2 FROM members
+			RETURNING player_id
+		)
+		SELECT EXISTS (SELECT 1 FROM delivered WHERE player_id=$3)
+			AND (SELECT COUNT(*) FROM delivered) = (SELECT COUNT(*) FROM members)
+	`, p.CorpID, payload, p.ID).Scan(&complete)
 	if err != nil {
 		return phase2Result{}, err
 	}
-	defer memberRows.Close()
-	for memberRows.Next() {
-		var pid string
-		if err := memberRows.Scan(&pid); err != nil {
-			return phase2Result{}, err
-		}
-		_, _ = tx.Exec(ctx, "INSERT INTO logs(player_id, kind, message) VALUES ($1,'CORP',$2)", pid, payload)
-	}
-	if err := memberRows.Err(); err != nil {
-		return phase2Result{}, err
+	if !complete {
+		return phase2Result{}, fmt.Errorf("incomplete corporation message delivery")
 	}
 
 	msg := "Corp message sent."
