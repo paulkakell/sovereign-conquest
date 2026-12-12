@@ -46,9 +46,9 @@ func LoadPlayerForUpdate(ctx context.Context, tx pgx.Tx, playerID string) (Playe
 		LEFT JOIN corp_members cm ON cm.player_id = p.id
 		LEFT JOIN corporations c ON c.id = cm.corp_id
 		WHERE p.id = $1
-		-- Postgres forbids locking (FOR UPDATE) the nullable side of an OUTER JOIN.
-		-- We only need to lock the player's row for turn/cargo/credit mutations.
-		FOR UPDATE OF p
+		-- Serialize changes to this player without blocking foreign-key checks
+		-- on the same ID when another member sends a corporation message.
+		FOR NO KEY UPDATE OF p
 	`, playerID).Scan(
 		&p.ID,
 		&p.UserID,

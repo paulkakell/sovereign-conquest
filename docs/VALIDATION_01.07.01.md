@@ -1,7 +1,7 @@
 # Validation for 01.07.01
 
 Local checks used Go 1.27.5, PostgreSQL 16.2 and disposable accounts. The
-previous release was v01.07.00 at `d966589`. The candidate through `c80dfbe`
+previous release was v01.07.00 at `d966589`. The [release pull request](https://github.com/paulkakell/sovereign-conquest/pull/49)
 includes the dependency, publication, gameplay and version updates.
 
 ## Build and security
@@ -13,7 +13,7 @@ includes the dependency, publication, gameplay and version updates.
 - Go formatting, vet, module verification, `go mod tidy -diff`, Gosec,
   govulncheck, actionlint, ShellCheck and JavaScript syntax checks passed.
   The advisory results reflect the databases available during validation.
-- The Go suite passed 79 top-level tests, 247 including subtests, with no skips.
+- The Go suite passed 80 top-level tests, 248 including subtests, with no skips.
   The race suite passed. Tests covered authorization, session revocation, input
   validation and transactional rollback. All 270 Node tests, 45 Python unit
   tests and two password tests against a running API passed.
@@ -27,6 +27,12 @@ includes the dependency, publication, gameplay and version updates.
 - One corporation message generated two member logs and was visible to the
   second member. XP stayed at 10 through three INFO requests and rose to 25
   after a trade.
+- Six concurrent clients exposed a deadlock between player update locks and
+  message recipient foreign-key checks. The two-transaction regression timed
+  out before the lock change and passed after it. Three subsequent runs of
+  108 commands each delivered all 108 messages to six members each (648 log
+  entries) with no errors or XP gains. Local p95 latency ranged from 12.7
+  to 16.0 ms. These measurements describe this fixture only.
 - Two API processes started three seconds apart with all four job intervals
   set to ten seconds. Both readiness checks passed. No scheduler errors or
   synthetic secrets appeared in the inspected logs.

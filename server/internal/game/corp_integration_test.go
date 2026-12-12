@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -121,5 +122,52 @@ func TestCommandFailuresRollBack(t *testing.T) {
 				t.Fatalf("expected all command writes to roll back, got %v, %v", rolledBack, err)
 			}
 		})
+	}
+}
+
+// Two members can send before either commits. The foreign key for a delivered
+// log needs a key-share lock on its recipient, even if that player is mid-turn.
+func TestConcurrentCorpSendersCanDeliverBeforeCommit(t *testing.T) {
+	ctx := t.Context()
+	pool := newCorpTestPool(t)
+	first, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = first.Rollback(ctx) }()
+	second, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = second.Rollback(ctx) }()
+	for _, tx := range []pgx.Tx{first, second} {
+		if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '2s'"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, err := LoadPlayerForUpdate(ctx, first, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := LoadPlayerForUpdate(ctx, second, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := corpSay(ctx, first, a, "First"); err != nil || !result.OK {
+		t.Fatalf("first delivery: %+v, %v", result, err)
+	}
+	if result, err := corpSay(ctx, second, b, "Second"); err != nil || !result.OK {
+		t.Fatalf("second delivery: %+v, %v", result, err)
+	}
+	for _, tx := range []pgx.Tx{first, second} {
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"a", "b"} {
+		logs, err := LoadRecentLogs(ctx, pool, id, 20)
+		if err != nil || len(logs) != 2 || logs[0].Message == logs[1].Message {
+			t.Fatalf("expected both messages for %s: %+v, %v", id, logs, err)
+		}
 	}
 }

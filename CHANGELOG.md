@@ -11,7 +11,7 @@
 ### Gameplay fixes
 
 - F01 and F02 restore BUY demand and remove repeatable XP from reads, free SCOUT selection and corporation actions. Preserve earned XP and whole-order quotes.
-- F07 replaces writes on a busy connection with one checked corporation delivery query. Roll back failed commands and report success only after commit.
+- F07 replaces writes on a busy connection with one checked corporation delivery query and prevents simultaneous senders from deadlocking (#49). Roll back failed commands and report success only after commit.
 - F05 records deadlines with game changes so staggered workers cannot duplicate production or events.
 
 ### Additive changes and compatibility
