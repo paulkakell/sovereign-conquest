@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -59,19 +58,7 @@ func EnsureInitialAdmin(ctx context.Context, pool *pgxpool.Pool, username, passw
 	}
 	pw := strings.TrimSpace(password)
 	if pw == "" {
-		pw = "ChangeMeNow!"
-	}
-
-	// A starting sector is required by the players.sector_id FK.
-	var startSector int
-	if err := pool.QueryRow(ctx, "SELECT id FROM sectors ORDER BY id LIMIT 1").Scan(&startSector); err != nil {
-		return InitialAdminResult{}, err
-	}
-
-	// Ensure there is an active season for the new player.
-	seasonID, err := ensureActiveSeason(ctx, pool)
-	if err != nil {
-		return InitialAdminResult{}, err
+		return InitialAdminResult{}, fmt.Errorf("initial administrator password is required")
 	}
 
 	tx, err := pool.Begin(ctx)
@@ -79,6 +66,10 @@ func EnsureInitialAdmin(ctx context.Context, pool *pgxpool.Pool, username, passw
 		return InitialAdminResult{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(7107001)"); err != nil {
+		return InitialAdminResult{}, err
+	}
 
 	// Lookup whether the configured initial admin username already exists.
 	var existingUserID string
@@ -109,7 +100,7 @@ func EnsureInitialAdmin(ctx context.Context, pool *pgxpool.Pool, username, passw
 
 	if plan == planEnsureExistingAdmin {
 		// Ensure a player row exists for login.
-		if err := ensurePlayerForUser(ctx, tx, existingUserID, startSector, seasonID); err != nil {
+		if err := ensurePlayerForUser(ctx, tx, existingUserID); err != nil {
 			return InitialAdminResult{}, err
 		}
 		if err := tx.Commit(ctx); err != nil {
@@ -139,13 +130,15 @@ func EnsureInitialAdmin(ctx context.Context, pool *pgxpool.Pool, username, passw
 		`, existingUserID, hash); err != nil {
 			return InitialAdminResult{}, err
 		}
-		if err := ensurePlayerForUser(ctx, tx, existingUserID, startSector, seasonID); err != nil {
+		if err := ensurePlayerForUser(ctx, tx, existingUserID); err != nil {
 			return InitialAdminResult{}, err
 		}
 		var pid string
-		if err := tx.QueryRow(ctx, "SELECT id FROM players WHERE user_id=$1", existingUserID).Scan(&pid); err == nil {
-			_ = MarkDiscovered(ctx, tx, pid, startSector)
-			_ = InsertLog(ctx, tx, pid, "SYSTEM", "Initial admin bootstrap: account promoted to admin; password reset required.")
+		if err := tx.QueryRow(ctx, "SELECT id FROM players WHERE user_id=$1", existingUserID).Scan(&pid); err != nil {
+			return InitialAdminResult{}, err
+		}
+		if err := InsertLog(ctx, tx, pid, "SYSTEM", "Initial admin bootstrap: account promoted to admin; password reset required."); err != nil {
+			return InitialAdminResult{}, err
 		}
 		if err := tx.Commit(ctx); err != nil {
 			return InitialAdminResult{}, err
@@ -174,16 +167,12 @@ func EnsureInitialAdmin(ctx context.Context, pool *pgxpool.Pool, username, passw
 		return InitialAdminResult{}, err
 	}
 
-	// Create matching player row.
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO players(id, user_id, credits, turns, turns_max, sector_id, cargo_max, last_turn_regen, season_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-	`, playerID, userID, int64(100000), 9999, 9999, startSector, 30, time.Now().UTC(), seasonID); err != nil {
+	if err := CreateStarterPlayer(ctx, tx, playerID, userID, true); err != nil {
 		return InitialAdminResult{}, err
 	}
-
-	_ = MarkDiscovered(ctx, tx, playerID, startSector)
-	_ = InsertLog(ctx, tx, playerID, "SYSTEM", "Initial admin account created. You must change the default password before playing.")
+	if err := InsertLog(ctx, tx, playerID, "SYSTEM", "Initial admin account created. You must change the default password before playing."); err != nil {
+		return InitialAdminResult{}, err
+	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return InitialAdminResult{}, err
@@ -192,30 +181,7 @@ func EnsureInitialAdmin(ctx context.Context, pool *pgxpool.Pool, username, passw
 	return InitialAdminResult{Created: true, Username: uname}, nil
 }
 
-func ensureActiveSeason(ctx context.Context, q interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}) (int, error) {
-	var seasonID int
-	err := q.QueryRow(ctx, "SELECT id FROM seasons WHERE active=true ORDER BY id DESC LIMIT 1").Scan(&seasonID)
-	if err == nil {
-		return seasonID, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return 0, err
-	}
-
-	// No active season: create a new one.
-	var next int
-	_ = q.QueryRow(ctx, "SELECT COALESCE(MAX(id),0)+1 FROM seasons").Scan(&next)
-	name := fmt.Sprintf("Season %d", next)
-	err = q.QueryRow(ctx, "INSERT INTO seasons(name, active, started_at) VALUES ($1,true,now()) RETURNING id", name).Scan(&seasonID)
-	if err != nil {
-		return 0, err
-	}
-	return seasonID, nil
-}
-
-func ensurePlayerForUser(ctx context.Context, tx pgx.Tx, userID string, startSector, seasonID int) error {
+func ensurePlayerForUser(ctx context.Context, tx pgx.Tx, userID string) error {
 	var pid string
 	err := tx.QueryRow(ctx, "SELECT id FROM players WHERE user_id=$1", userID).Scan(&pid)
 	if err == nil {
@@ -229,13 +195,5 @@ func ensurePlayerForUser(ctx context.Context, tx pgx.Tx, userID string, startSec
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `
-		INSERT INTO players(id, user_id, credits, turns, turns_max, sector_id, cargo_max, last_turn_regen, season_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-	`, playerID, userID, int64(1000), 100, 100, startSector, 30, time.Now().UTC(), seasonID)
-	if err != nil {
-		return err
-	}
-	_ = MarkDiscovered(ctx, tx, playerID, startSector)
-	return nil
+	return CreateStarterPlayer(ctx, tx, playerID, userID, true)
 }
