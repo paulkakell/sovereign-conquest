@@ -17,9 +17,11 @@ func validateRuntimeConfiguration(cfg config.Config) error {
 	// service-file and password-file precedence, exactly as db.Connect does.
 	// Parser errors can contain credentials, so never include them in logs.
 	var problems []string
+	var connection *pgxpool.Config
+	var err error
 	if strings.TrimSpace(cfg.DatabaseURL) == "" {
 		problems = append(problems, "DATABASE_URL: database connection is required")
-	} else if connection, err := pgxpool.ParseConfig(cfg.DatabaseURL); err != nil {
+	} else if connection, err = pgxpool.ParseConfig(cfg.DatabaseURL); err != nil {
 		problems = append(problems, "DATABASE_URL: invalid PostgreSQL connection configuration; check its format and referenced files")
 	} else if connection.ConnConfig.Password == "" {
 		problems = append(problems, "POSTGRES_PASSWORD: database password must not be empty (supply it to the API through PGPASSWORD or DATABASE_URL)")
@@ -44,18 +46,41 @@ func validateRuntimeConfiguration(cfg config.Config) error {
 		// One line reports every problem without values, hashes or connection URLs.
 		return errors.New(strings.Join(problems, "; "))
 	}
-	if !strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") {
+	strict := os.Getenv("SC_VERIFY_DB_IDENTITY") == "true"
+	if !strict && !strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") {
 		return nil
 	}
 
 	parsed, err := url.Parse(cfg.DatabaseURL)
-	if err != nil {
-		return errors.New("database connection is invalid")
+	if err != nil || (parsed.Scheme != "postgres" && parsed.Scheme != "postgresql") {
+		return errors.New("DATABASE_URL: invalid production PostgreSQL URL")
 	}
-	switch strings.ToLower(parsed.Query().Get("sslmode")) {
+	// Validate both URL intent and the effective driver settings. This prevents
+	// repeated parameters, Unix sockets and plaintext fallback connections.
+	params, err := url.ParseQuery(parsed.RawQuery)
+	transport := errors.New("DATABASE_URL: database transport verification is required in production")
+	if err != nil || len(params["sslmode"]) != 1 || params.Has("ssl") || connection.ConnConfig.TLSConfig == nil {
+		return transport
+	}
+	for _, fallback := range connection.ConnConfig.Fallbacks {
+		if fallback.TLSConfig == nil {
+			return transport
+		}
+	}
+	mode := params.Get("sslmode")
+	if strict {
+		cfg := connection.ConnConfig
+		if mode != "verify-full" || parsed.Hostname() == "" || parsed.User != nil || parsed.Fragment != "" ||
+			(parsed.Path != "" && parsed.Path != "/") || len(params) != 1 || len(cfg.Fallbacks) > 0 || cfg.TLSConfig.InsecureSkipVerify ||
+			cfg.TLSConfig.ServerName != parsed.Hostname() || cfg.TLSConfig.RootCAs == nil ||
+			os.Getenv("PGSSLROOTCERT") == "" {
+			return errors.New("DATABASE_URL: production overlay requires a single server, mounted CA and sslmode=verify-full")
+		}
+	}
+	switch mode {
 	case "verify-full", "verify-ca", "require":
 		return nil
 	default:
-		return errors.New("database transport verification is required in production")
+		return transport
 	}
 }

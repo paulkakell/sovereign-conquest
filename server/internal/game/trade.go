@@ -27,6 +27,12 @@ type portForUpdate struct {
 }
 
 func executeTrade(ctx context.Context, tx pgx.Tx, p *Player, cmd CommandRequest) (string, bool, error) {
+	return evaluateTrade(ctx, tx, p, cmd, true)
+}
+
+// Preview and execution use the same availability, cargo, price and credit checks.
+// The caller passes a copy of the pilot when requesting a quote.
+func evaluateTrade(ctx context.Context, tx pgx.Tx, p *Player, cmd CommandRequest, persist bool) (string, bool, error) {
 	action := strings.ToUpper(cmd.Action)
 	commodity := strings.ToUpper(cmd.Commodity)
 	qty := cmd.Quantity
@@ -70,20 +76,20 @@ func executeTrade(ctx context.Context, tx pgx.Tx, p *Player, cmd CommandRequest)
 
 	switch commodity {
 	case "ORE":
-		return tradeCommodity(ctx, tx, p, action, qty,
+		return tradeCommodity(ctx, tx, p, action, qty, persist,
 			"ORE", port.OreMode, &port.OreQty, port.OreBaseQty, port.OreBasePrice, freeCargo)
 	case "ORGANICS":
-		return tradeCommodity(ctx, tx, p, action, qty,
+		return tradeCommodity(ctx, tx, p, action, qty, persist,
 			"ORGANICS", port.OrganicsMode, &port.OrganicsQty, port.OrganicsBaseQty, port.OrganicsBasePrice, freeCargo)
 	case "EQUIPMENT":
-		return tradeCommodity(ctx, tx, p, action, qty,
+		return tradeCommodity(ctx, tx, p, action, qty, persist,
 			"EQUIPMENT", port.EquipmentMode, &port.EquipmentQty, port.EquipmentBaseQty, port.EquipmentBasePrice, freeCargo)
 	default:
 		return "Invalid commodity.", false, nil
 	}
 }
 
-func tradeCommodity(ctx context.Context, tx pgx.Tx, p *Player, action string, qty int,
+func tradeCommodity(ctx context.Context, tx pgx.Tx, p *Player, action string, qty int, persist bool,
 	name string, portMode string, portQty *int, baseQty int, basePrice int, freeCargo int,
 ) (string, bool, error) {
 	pricePercent := 100
@@ -156,6 +162,9 @@ func tradeCommodity(ctx context.Context, tx pgx.Tx, p *Player, action string, qt
 		*portQty += qty
 	}
 
+	if !persist {
+		return fmt.Sprintf("%s %d %s at %d credits per unit (%d total).", action, qty, strings.ToLower(name), pricePerUnit, totalPrice), true, nil
+	}
 	// Persist port qty changes (update the single commodity column).
 	// Keeping it simple: update all commodity qty columns based on player's sector.
 	_, err := tx.Exec(ctx, `

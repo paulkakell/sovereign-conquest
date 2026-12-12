@@ -3,6 +3,7 @@ package schema
 import (
 	"context"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -83,6 +84,5 @@ CREATE INDEX IF NOT EXISTS idx_admin_audit_log_created_at
 // PrepareSeasonSchema establishes prerequisite tables and columns before the
 // legacy DDL creates dependent indexes. It is safe on fresh and existing data.
 func PrepareSeasonSchema(ctx context.Context, pool *pgxpool.Pool) error {
-	_, err := pool.Exec(ctx, seasonPreflightDDL)
-	return err
+	return lockedSchema(ctx, pool, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, seasonPreflightDDL); return err })
 }

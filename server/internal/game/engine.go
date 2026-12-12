@@ -46,35 +46,31 @@ type logToInsert struct {
 	msg  string
 }
 
-func ExecuteCommand(ctx context.Context, pool *pgxpool.Pool, playerID string, cmd CommandRequest, regenSeconds int) (CommandResponse, error) {
+func normalizeCommand(cmd CommandRequest) CommandRequest {
 	cmd.Type = strings.ToUpper(strings.TrimSpace(cmd.Type))
 	cmd.Action = strings.ToUpper(strings.TrimSpace(cmd.Action))
 	cmd.Commodity = strings.ToUpper(strings.TrimSpace(cmd.Commodity))
 	cmd.Name = strings.TrimSpace(cmd.Name)
 	cmd.Text = strings.TrimSpace(cmd.Text)
 
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return CommandResponse{OK: false, Error: "db error"}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	return cmd
+}
 
-	p, err := LoadPlayerForUpdate(ctx, tx, playerID)
-	if err != nil {
-		return CommandResponse{OK: false, Error: "player not found"}, err
-	}
+// ExecuteCommand is the engine entry point for trusted, in-process callers.
+func ExecuteCommand(ctx context.Context, pool *pgxpool.Pool, playerID string, cmd CommandRequest, regenSeconds int) (CommandResponse, error) {
+	return executeOnce(ctx, pool, playerID, normalizeCommand(cmd), regenSeconds, nil)
+}
 
-	RegenTurns(&p, regenSeconds, time.Now().UTC())
+// ExecuteSessionCommand revalidates the authenticated principal inside the
+// database transaction, before a prior receipt can release any private state.
+func ExecuteSessionCommand(ctx context.Context, pool *pgxpool.Pool, playerID, userID string, sessionVersion int64, cmd CommandRequest, regenSeconds int) (CommandResponse, error) {
+	return executeOnce(ctx, pool, playerID, normalizeCommand(cmd), regenSeconds, &commandSession{userID, sessionVersion})
+}
 
-	// Force a password change before any gameplay actions when required.
-	// This is primarily used for the seeded initial admin account.
-	if p.MustChangePass {
-		return failWithState(ctx, tx, p, "Password change required. Use the Change Password form.", "PASSWORD_CHANGE_REQUIRED")
-	}
-
+func runCommand(ctx context.Context, tx pgx.Tx, p Player, cmd CommandRequest) (CommandResponse, error) {
 	cost := effectiveCommandCost(p, cmd)
 	if cost > 0 && p.Turns < cost {
-		return failWithState(ctx, tx, p, "Not enough turns.", "NOT_ENOUGH_TURNS")
+		return rejectCommand("Not enough turns.", "NOT_ENOUGH_TURNS")
 	}
 
 	success := false
@@ -96,13 +92,13 @@ func ExecuteCommand(ctx context.Context, pool *pgxpool.Pool, playerID string, cm
 
 	case "MOVE":
 		if cmd.To < 1 {
-			return failWithState(ctx, tx, p, "Invalid destination sector.", "INVALID_MOVE")
+			return rejectCommand("Invalid destination sector.", "INVALID_MOVE")
 		}
 		if !p.IsAdmin {
 			var ok int
 			err := tx.QueryRow(ctx, "SELECT 1 FROM warps WHERE from_sector=$1 AND to_sector=$2", p.SectorID, cmd.To).Scan(&ok)
 			if errors.Is(err, pgx.ErrNoRows) {
-				return failWithState(ctx, tx, p, "No warp to that sector.", "INVALID_MOVE")
+				return rejectCommand("No warp to that sector.", "INVALID_MOVE")
 			}
 			if err != nil {
 				return CommandResponse{OK: false, Error: "db error"}, err
@@ -112,7 +108,7 @@ func ExecuteCommand(ctx context.Context, pool *pgxpool.Pool, playerID string, cm
 			var ok int
 			err := tx.QueryRow(ctx, "SELECT 1 FROM sectors WHERE id=$1", cmd.To).Scan(&ok)
 			if errors.Is(err, pgx.ErrNoRows) {
-				return failWithState(ctx, tx, p, "Invalid destination sector.", "INVALID_MOVE")
+				return rejectCommand("Invalid destination sector.", "INVALID_MOVE")
 			}
 			if err != nil {
 				return CommandResponse{OK: false, Error: "db error"}, err
@@ -157,7 +153,6 @@ func ExecuteCommand(ctx context.Context, pool *pgxpool.Pool, playerID string, cm
 		}
 		success = true
 		message = out
-		logsToInsert = append(logsToInsert, logToInsert{kind: "SYSTEM", msg: out})
 
 	case "ROUTE":
 		out, execErr := executeRouteCommand(ctx, tx, p, cmd)
@@ -166,7 +161,17 @@ func ExecuteCommand(ctx context.Context, pool *pgxpool.Pool, playerID string, cm
 		}
 		success = true
 		message = out
-		logsToInsert = append(logsToInsert, logToInsert{kind: "SYSTEM", msg: out})
+
+	case "INTEL":
+		out, execErr := executeIntelCommand(ctx, tx, p, cmd)
+		if execErr != nil {
+			return CommandResponse{Error: "db error"}, execErr
+		}
+		if !out.OK {
+			return rejectCommand(out.Message, out.ErrorCode)
+		}
+		success = true
+		message = out.Message
 
 	case "EVENTS":
 		out, execErr := executeEventsCommand(ctx, tx, p)
@@ -184,7 +189,7 @@ func ExecuteCommand(ctx context.Context, pool *pgxpool.Pool, playerID string, cm
 			return CommandResponse{OK: false, Error: "db error"}, tradeErr
 		}
 		if !tradeOk {
-			return failWithState(ctx, tx, p, tradeMsg, "TRADE_ERROR")
+			return rejectCommand(tradeMsg, "TRADE_ERROR")
 		}
 		p.Turns -= cost
 		success = true
@@ -197,7 +202,7 @@ func ExecuteCommand(ctx context.Context, pool *pgxpool.Pool, playerID string, cm
 			return CommandResponse{OK: false, Error: "db error"}, execErr
 		}
 		if !out.OK {
-			return failWithState(ctx, tx, p, out.Message, out.ErrorCode)
+			return rejectCommand(out.Message, out.ErrorCode)
 		}
 		p.Turns -= cost
 		success = true
@@ -212,7 +217,7 @@ func ExecuteCommand(ctx context.Context, pool *pgxpool.Pool, playerID string, cm
 			return CommandResponse{OK: false, Error: "db error"}, execErr
 		}
 		if !out.OK {
-			return failWithState(ctx, tx, p, out.Message, out.ErrorCode)
+			return rejectCommand(out.Message, out.ErrorCode)
 		}
 		p.Turns -= cost
 		success = true
@@ -227,7 +232,7 @@ func ExecuteCommand(ctx context.Context, pool *pgxpool.Pool, playerID string, cm
 			return CommandResponse{OK: false, Error: "db error"}, execErr
 		}
 		if !out.OK {
-			return failWithState(ctx, tx, p, out.Message, out.ErrorCode)
+			return rejectCommand(out.Message, out.ErrorCode)
 		}
 		p.Turns -= cost
 		success = true
@@ -242,7 +247,7 @@ func ExecuteCommand(ctx context.Context, pool *pgxpool.Pool, playerID string, cm
 			return CommandResponse{OK: false, Error: "db error"}, execErr
 		}
 		if !out.OK {
-			return failWithState(ctx, tx, p, out.Message, out.ErrorCode)
+			return rejectCommand(out.Message, out.ErrorCode)
 		}
 		success = true
 		message = out.Message
@@ -274,7 +279,7 @@ func ExecuteCommand(ctx context.Context, pool *pgxpool.Pool, playerID string, cm
 		logsToInsert = append(logsToInsert, logToInsert{kind: "SYSTEM", msg: message})
 
 	default:
-		return failWithState(ctx, tx, p, "Unknown command.", "UNKNOWN_COMMAND")
+		return rejectCommand("Unknown command.", "UNKNOWN_COMMAND")
 	}
 
 	// Award XP for successful actions.
@@ -290,16 +295,18 @@ func ExecuteCommand(ctx context.Context, pool *pgxpool.Pool, playerID string, cm
 		}
 	}
 
-	return commitCommand(ctx, tx, p, CommandResponse{OK: success, Message: message}, logsToInsert)
+	// Never leave restricted lookups in history after sharing or membership ends.
+	if privateLookup(cmd) {
+		logsToInsert = nil
+	}
+	return prepareCommandResponse(ctx, tx, p, CommandResponse{OK: success, Message: message}, logsToInsert)
 }
 
-func failWithState(ctx context.Context, tx pgx.Tx, p Player, msg, code string) (CommandResponse, error) {
-	// Persist turn regeneration on a rejected command, but report a database
-	// failure instead of an ordinary rejection if that transaction fails.
-	return commitCommand(ctx, tx, p, CommandResponse{Message: msg, Error: code}, nil)
+func rejectCommand(msg, code string) (CommandResponse, error) {
+	return CommandResponse{Message: msg, Error: code}, CommandError{Msg: msg}
 }
 
-func commitCommand(ctx context.Context, tx pgx.Tx, p Player, response CommandResponse, entries []logToInsert) (CommandResponse, error) {
+func prepareCommandResponse(ctx context.Context, tx pgx.Tx, p Player, response CommandResponse, entries []logToInsert) (CommandResponse, error) {
 	dbFailure := CommandResponse{Error: "db error"}
 	if err := SavePlayer(ctx, tx, p); err != nil {
 		return dbFailure, err
@@ -315,7 +322,7 @@ func commitCommand(ctx context.Context, tx pgx.Tx, p Player, response CommandRes
 
 	// Read the response on the same connection. A failed read after commit
 	// could otherwise induce a retry of a command that already took effect.
-	sector, err := LoadSectorView(ctx, tx, p.SectorID)
+	sector, err := LoadSectorView(ctx, tx, p.SectorID, p.ID)
 	if err != nil {
 		return dbFailure, err
 	}
@@ -323,15 +330,9 @@ func commitCommand(ctx context.Context, tx pgx.Tx, p Player, response CommandRes
 	if err != nil {
 		return dbFailure, err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return dbFailure, err
-	}
 	response.State = p.ToState()
 	response.Sector = sector
 	response.Logs = logs
-	if !response.OK {
-		return response, CommandError{Msg: response.Message}
-	}
 	return response, nil
 }
 
@@ -340,6 +341,11 @@ func HelpLines() []string {
 		"Core: SCAN | MOVE {to} | TRADE {BUY|SELL} {ORE|ORGANICS|EQUIPMENT} {qty}",
 		"Phase2: PLANET INFO | PLANET COLONIZE [name] | PLANET LOAD {commodity} {qty} | PLANET UNLOAD {commodity} {qty} | PLANET UPGRADE CITADEL",
 		"Phase2: CORP INFO | CORP CREATE {name} | CORP JOIN {name} | CORP LEAVE | CORP SAY {message} | CORP DEPOSIT {credits} | CORP WITHDRAW {credits}",
+		"PLANET TRANSFER {corporation name} CONFIRM (current sector)",
+		"CORP ROSTER [page] | CORP PENDING [page] | CORP INVITES [page] | CORP POLICY {OPEN|APPLICATION|INVITE}",
+		"CORP APPLY {corp} | CORP CANCEL {corp} | CORP INVITE {user} | CORP REVOKE {user}",
+		"CORP ACCEPT {user} | CORP REJECT {user} | CORP KICK {user} | CORP ROLE {user} {MEMBER|OFFICER|LEADER}",
+		"INTEL [LIST] | INTEL SHARE {sector} | INTEL REVOKE {sector}",
 		"Phase2: MINE DEPLOY {qty} | MINE SWEEP",
 		"Phase2: SHIPYARD | SHIPYARD BUY {SCOUT|TRADER|FREIGHTER|INTERCEPTOR} | SHIPYARD SELL | SHIPYARD UPGRADE {CARGO|TURNS}",
 		"Phase2: RANKINGS | SEASON",
@@ -384,7 +390,7 @@ func commandCost(cmd CommandRequest) int {
 		default:
 			return 0
 		}
-	case "HELP", "CORP", "RANKINGS", "SEASON", "MARKET", "ROUTE", "EVENTS", "SHIPYARD":
+	case "HELP", "INTEL", "CORP", "RANKINGS", "SEASON", "MARKET", "ROUTE", "EVENTS", "SHIPYARD":
 		return 0
 	default:
 		return 0

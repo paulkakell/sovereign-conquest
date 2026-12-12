@@ -1,0 +1,41 @@
+name: Retire reviewed branches for 01.09.00
+on:
+  workflow_run:
+    workflows: [Finalize Release 01.09.00]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: retire-reviewed-branches-010900
+  cancel-in-progress: false
+
+jobs:
+  verify-and-retire:
+    if: >-
+      github.repository == 'paulkakell/sovereign-conquest' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'workflow_run' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_sha == github.sha &&
+      github.event.workflow_run.path == '.github/workflows/finalize-release-01.09.00.yml'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify release and delete only unchanged, reviewed branch tips
+        uses: actions/github-script@v9
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          script: |
+            if (require('node:fs').readFileSync('VERSION', 'utf8').trim() !== '01.09.00') return;
+            const retire = require('./scripts/retire-branches-010900.cjs');
+            await retire({ github, context, core });

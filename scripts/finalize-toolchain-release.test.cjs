@@ -7,7 +7,7 @@ const { REQUIRED_WORKFLOWS } = finalize;
 const MAIN = 'a'.repeat(40);
 const missing = () => { const error = new Error('Not found'); error.status = 404; throw error; };
 
-function fixture() {
+function fixture(implementation = finalize) {
   const state = {
     main: MAIN, reads: 0, version: finalize.VERSION, notes: '# Go toolchain and secure image publication',
     tags: new Map([['tags/v01.07.00', finalize.PREVIOUS_SHA]]), release: null, writes: [],
@@ -24,7 +24,7 @@ function fixture() {
   };
   github.rest.repos.getContent = async ({ path, ref }) => {
     assert.equal(ref, MAIN);
-    assert.ok(['VERSION', 'docs/RELEASE_NOTES_01.07.01.md'].includes(path));
+    assert.ok(['VERSION', `docs/RELEASE_NOTES_${implementation.VERSION}.md`].includes(path));
     return { data: { type: 'file', encoding: 'base64',
       content: Buffer.from(path === 'VERSION' ? state.version : state.notes).toString('base64') } };
   };
@@ -51,7 +51,7 @@ function fixture() {
   };
   github.rest.repos.createRelease = async args => {
     assert.equal(args.target_commitish, MAIN);
-    assert.equal(args.tag_name, 'v01.07.01');
+    assert.equal(args.tag_name, `v${implementation.VERSION}`);
     assert.equal(args.body, state.notes);
     state.release = args;
     state.writes.push('release');
@@ -60,7 +60,7 @@ function fixture() {
     head_sha: MAIN, head_branch: 'main', event: 'push', conclusion: 'success',
     head_repository: { full_name: 'paulkakell/sovereign-conquest' },
   } } };
-  return { state, context, run: () => finalize({ github, context, core: { info() {} } }) };
+  return { state, context, run: () => implementation({ github, context, core: { info() {} } }) };
 }
 
 test('publishes only the validated version and preserves previous source', async () => {
@@ -184,4 +184,40 @@ test('empty notes cannot be released', async () => {
   state.notes = ' ';
   await assert.rejects(run, /Release notes are empty/);
   assert.deepEqual(state.writes, []);
+});
+
+const roadmap = require('./finalize-roadmap-release.cjs');
+function roadmapFixture() {
+  const f = fixture(roadmap);
+  f.state.tags.set('tags/v01.07.01', roadmap.PREVIOUS_SHA);
+  f.state.version = '01.09.00';
+  Object.assign(f.context.payload.workflow_run, {
+    name: 'Publish GHCR Image', path: '.github/workflows/publish-ghcr.yml',
+  });
+  return f;
+}
+
+test('roadmap release creates a matching tag and release exactly once', async () => {
+  const { state, run } = roadmapFixture();
+  await run();
+  await run();
+  assert.equal(state.tags.get('tags/v01.07.01'), '7634827035ac34c9aa3a97f1c76c7acbe08b3135');
+  assert.equal(state.tags.get('tags/v01.09.00'), MAIN);
+  assert.equal(state.release.tag_name, 'v01.09.00');
+  assert.deepEqual(state.writes, ['tag', 'release']);
+});
+
+test('roadmap finalization cannot report success for incomplete checks, missing tags or refreshes', async () => {
+  for (const alter of [
+    f => f.state.runs.pop(),
+    f => f.state.tags.delete('tags/v01.07.01'),
+    f => { f.context.payload.workflow_run.event = 'schedule'; },
+    f => { f.context.payload.workflow_run.name = 'CI'; },
+    f => { f.state.version = '01.07.01'; },
+  ]) {
+    const f = roadmapFixture();
+    alter(f);
+    await assert.rejects(f.run());
+    assert.deepEqual(f.state.writes, []);
+  }
 });

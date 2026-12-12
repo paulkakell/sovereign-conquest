@@ -3,6 +3,9 @@ package game
 import (
 	"context"
 	"fmt"
+	"math"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -22,187 +25,243 @@ type RouteSuggestion struct {
 	BuyScannedAt  time.Time
 	SellScannedAt time.Time
 
-	StepsToBuy     int
-	StepsBuyToSell int
-	TotalMoves     int
-	TotalTurns     int
-	TradeQty       int
-	ProfitPerUnit  int
-	ProfitPerTrip  int64
-	ScoreX1        int64 // score used for selection (scaled)
+	StepsToBuy                  int
+	StepsBuyToSell              int
+	TotalMoves                  int
+	TotalTurns                  int
+	TradeQty                    int
+	ProfitPerUnit               int
+	ProfitPerTrip               int64
+	score                       float64
+	Path                        []int
+	Reserve                     int64
+	Unknown                     int
+	Risk, BuySource, SellSource string
 }
 
 func executeRouteCommand(ctx context.Context, tx pgx.Tx, p Player, cmd CommandRequest) (string, error) {
 	filter := strings.ToUpper(strings.TrimSpace(cmd.Commodity))
 	if filter != "" && filter != "ORE" && filter != "ORGANICS" && filter != "EQUIPMENT" {
-		filter = ""
+		return "Choose ORE, ORGANICS, or EQUIPMENT.", nil
 	}
-
 	intel, err := LoadPortIntel(ctx, tx, p.ID)
 	if err != nil {
 		return "", err
 	}
 	if len(intel) == 0 {
-		return "No route intel yet. Use SCAN in sectors with ports to record prices.", nil
+		return "No route intel yet. Use SCAN at a port.", nil
 	}
-
-	discovered, err := loadDiscoveredSectors(ctx, tx, p.ID)
+	adj, err := loadDiscoveredAdjacency(ctx, tx, p.ID)
 	if err != nil {
 		return "", err
 	}
-
-	adj, err := loadDiscoveredAdjacency(ctx, tx, discovered)
-	if err != nil {
-		return "", err
-	}
-
 	now := time.Now().UTC()
-	sug, ok := BestRouteSuggestion(now, p.SectorID, p.CargoMax, adj, intel, filter)
-	if !ok {
-		if filter != "" {
-			return fmt.Sprintf("No profitable %s route found with current scanned intel.", filter), nil
-		}
-		return "No profitable route found with current scanned intel.", nil
+	options, err := routeChoices(ctx, now, p, adj, intel, filter)
+	if err != nil {
+		return "", err
 	}
-
-	lines := make([]string, 0, 12)
-	lines = append(lines, "Route suggestion (uses your scanned intel only):")
-	lines = append(lines, fmt.Sprintf("Commodity: %s", sug.Commodity))
-	lines = append(lines, fmt.Sprintf("Step 1: Travel to Sector %d (%s) in %d move(s).", sug.BuySectorID, sug.BuySectorName, sug.StepsToBuy))
-	lines = append(lines, fmt.Sprintf("        Buy at %d credits/unit (scan age %s).", sug.BuyPrice, formatAgeShort(now, sug.BuyScannedAt)))
-	lines = append(lines, fmt.Sprintf("Step 2: Travel to Sector %d (%s) in %d move(s).", sug.SellSectorID, sug.SellSectorName, sug.StepsBuyToSell))
-	lines = append(lines, fmt.Sprintf("        Sell at %d credits/unit (scan age %s).", sug.SellPrice, formatAgeShort(now, sug.SellScannedAt)))
-	lines = append(lines, fmt.Sprintf("Spread: %d/unit | Qty assumed: %d | Profit/trip: %d credits", sug.ProfitPerUnit, sug.TradeQty, sug.ProfitPerTrip))
-	lines = append(lines, fmt.Sprintf("Moves: %d | Est. turns (moves + 2 trades): %d | Profit/turn: %.2f", sug.TotalMoves, sug.TotalTurns, float64(sug.ProfitPerTrip)/float64(max(1, sug.TotalTurns))))
-
+	if len(options) == 0 {
+		return "No profitable route fits your charted paths, credits, free cargo space and turns. Scan more ports or check your resources.", nil
+	}
+	lines := []string{"Routes from authorized snapshots. Check current prices and risks before trading. Unknown sectors along a route have no usable hazard scan."}
+	for i, s := range options {
+		lines = append(lines, fmt.Sprintf("%d. %s x%d | %d turns | estimated gross profit %d credits", i+1, s.Commodity, s.TradeQty, s.TotalTurns, s.ProfitPerTrip),
+			fmt.Sprintf("Buy in sector %d at %d (%s). Sell in sector %d at %d (%s).", s.BuySectorID, s.BuyPrice, s.BuySource, s.SellSectorID, s.SellPrice, s.SellSource),
+			fmt.Sprintf("Path %v | observed risks %s | %d unknown | repair and raid reserve %d credits.", s.Path, s.Risk, s.Unknown, s.Reserve))
+	}
 	return strings.Join(lines, "\n"), nil
 }
 
+// BestRouteSuggestion preserves the original unbounded budget helper.
 func BestRouteSuggestion(now time.Time, currentSector int, cargoMax int, adjacency map[int][]int, intel []PortIntel, commodityFilter string) (RouteSuggestion, bool) {
-	if cargoMax < 1 {
-		cargoMax = 1
+	options, _ := routeChoices(context.Background(), now, Player{SectorID: currentSector, CargoMax: cargoMax, Credits: math.MaxInt64, Turns: math.MaxInt}, adjacency, intel, commodityFilter)
+	if len(options) == 0 {
+		return RouteSuggestion{}, false
 	}
-	distFromCurrent := bfsDistances(currentSector, adjacency)
+	return options[0], true
+}
 
-	commodities := []string{"ORE", "ORGANICS", "EQUIPMENT"}
-	if commodityFilter != "" {
-		commodities = []string{commodityFilter}
-	}
+type routeLeg struct {
+	previous int
+	moves    int
+	reserve  int64
+	unknown  int
+}
 
-	best := RouteSuggestion{}
-	bestOK := false
-
-	type quote struct {
-		SectorID   int
-		SectorName string
-		Price      int
-		MaxQty     int
-		ScannedAt  time.Time
-	}
-
-	for _, comm := range commodities {
-		buys := make([]quote, 0, 32)
-		sells := make([]quote, 0, 32)
-
-		for _, pi := range intel {
-			mode, price, qty, baseQty, ok := extractCommodity(pi, comm)
-			if !ok {
-				continue
-			}
-			mode = strings.ToUpper(mode)
-			if mode == "SELL" {
-				maxQty := qty
-				if maxQty > 0 {
-					buys = append(buys, quote{SectorID: pi.SectorID, SectorName: pi.SectorName, Price: price, MaxQty: maxQty, ScannedAt: pi.ScannedAt})
-				}
-			}
-			if mode == "BUY" {
-				demand := baseQty - qty
-				if demand > 0 {
-					sells = append(sells, quote{SectorID: pi.SectorID, SectorName: pi.SectorName, Price: price, MaxQty: demand, ScannedAt: pi.ScannedAt})
-				}
-			}
+// Reuse a queue and predecessor map across supplier searches. All storage
+// belongs to this request, never to a shared cache of another pilot's chart.
+func chartPaths(ctx context.Context, p Player, start int, adj map[int][]int, reports map[int]PortIntel, avoid bool, paths map[int]routeLeg, queue []int) error {
+	clear(paths)
+	paths[start] = routeLeg{}
+	queue = append(queue[:0], start)
+	for head := 0; head < len(queue); head++ {
+		if head%512 == 0 && ctx.Err() != nil {
+			return ctx.Err()
 		}
-
-		if len(buys) == 0 || len(sells) == 0 {
+		at := queue[head]
+		before := paths[at]
+		if before.moves >= p.Turns-2 {
 			continue
 		}
-
-		for _, b := range buys {
-			toBuy, ok := distFromCurrent[b.SectorID]
-			if !ok {
+		for _, next := range adj[at] {
+			if _, exists := paths[next]; exists {
 				continue
 			}
-
-			distFromBuy := bfsDistances(b.SectorID, adjacency)
-
-			for _, s := range sells {
-				if s.SectorID == b.SectorID {
+			scan, known := reports[next]
+			leg := before
+			leg.moves++
+			leg.previous = at
+			if !known || scan.Risk == "unverified" {
+				leg.unknown++
+			} else if scan.Risk != "" {
+				if avoid {
 					continue
 				}
-				toSell, ok := distFromBuy[s.SectorID]
-				if !ok {
+				if strings.Contains(scan.Risk, "mines") {
+					leg.reserve += MineRepairCost(p.ShipType, mineTriggerCap)
+				}
+				if strings.Contains(scan.Risk, "invasion") {
+					leg.reserve += 600
+				}
+			}
+			paths[next] = leg
+			queue = append(queue, next)
+		}
+	}
+	return nil
+}
+
+func pathTo(legs map[int]routeLeg, end int) []int {
+	path := make([]int, legs[end].moves+1)
+	for i := len(path) - 1; i >= 0; i-- {
+		path[i] = end
+		end = legs[end].previous
+	}
+	return path
+}
+
+func routeChoices(ctx context.Context, now time.Time, p Player, adj map[int][]int, intel []PortIntel, filter string) ([]RouteSuggestion, error) {
+	free := p.CargoMax - totalCargo(&p)
+	if free < 1 || p.Credits < 1 || p.Turns < 2 {
+		return nil, nil
+	}
+	reports := make(map[int]PortIntel, len(intel))
+	withHazards := false
+	for _, r := range intel {
+		reports[r.SectorID] = r
+		if r.Risk != "" && r.Risk != "unverified" {
+			withHazards = true
+		}
+	}
+	commodities := []string{"ORE", "ORGANICS", "EQUIPMENT"}
+	if filter != "" {
+		commodities = []string{filter}
+	}
+	type quote struct {
+		id, price, qty int
+	}
+	var options []RouteSuggestion
+	size := min(len(adj)+1, 4096)
+	approach := make(map[int]routeLeg, size)
+	onward := make(map[int]routeLeg, size)
+	queue := make([]int, 0, size)
+	for _, avoid := range []bool{false, true} {
+		if avoid && !withHazards {
+			break
+		}
+		if err := chartPaths(ctx, p, p.SectorID, adj, reports, avoid, approach, queue); err != nil {
+			return nil, err
+		}
+		for _, c := range commodities {
+			var buys, sells []quote
+			for _, r := range intel {
+				mode, price, qty, capacity, ok := extractCommodity(r, c)
+				if !ok || price <= 0 {
 					continue
 				}
-				profitPerUnit := s.Price - b.Price
-				if profitPerUnit <= 0 {
-					continue
-				}
-
-				tradeQty := cargoMax
-				if b.MaxQty < tradeQty {
-					tradeQty = b.MaxQty
-				}
-				if s.MaxQty < tradeQty {
-					tradeQty = s.MaxQty
-				}
-				if tradeQty < 1 {
-					continue
-				}
-
-				totalMoves := toBuy + toSell
-				totalTurns := totalMoves + 2
-				if totalTurns < 1 {
-					totalTurns = 1
-				}
-
-				profitTrip := int64(profitPerUnit) * int64(tradeQty)
-				baseScore := (profitTrip * 1000) / int64(totalTurns)
-				ageBuy := now.Sub(b.ScannedAt)
-				ageSell := now.Sub(s.ScannedAt)
-				maxAge := ageBuy
-				if ageSell > maxAge {
-					maxAge = ageSell
-				}
-				weighted := (baseScore * freshnessWeight(maxAge)) / 1000
-
-				if !bestOK || weighted > best.ScoreX1 {
-					bestOK = true
-					best = RouteSuggestion{
-						Commodity:      comm,
-						BuySectorID:    b.SectorID,
-						BuySectorName:  b.SectorName,
-						SellSectorID:   s.SectorID,
-						SellSectorName: s.SectorName,
-						BuyPrice:       b.Price,
-						SellPrice:      s.Price,
-						BuyScannedAt:   b.ScannedAt,
-						SellScannedAt:  s.ScannedAt,
-						StepsToBuy:     toBuy,
-						StepsBuyToSell: toSell,
-						TotalMoves:     totalMoves,
-						TotalTurns:     totalTurns,
-						TradeQty:       tradeQty,
-						ProfitPerUnit:  profitPerUnit,
-						ProfitPerTrip:  profitTrip,
-						ScoreX1:        weighted,
+				if mode == "SELL" && qty > 0 {
+					if _, reached := approach[r.SectorID]; reached && int64(price) <= p.Credits {
+						buys = append(buys, quote{r.SectorID, price, qty})
 					}
+				} else if mode == "BUY" && capacity > qty {
+					sells = append(sells, quote{r.SectorID, price, capacity - qty})
+				}
+			}
+			if len(sells) == 0 {
+				continue
+			}
+			// Bound the candidate search on large universes. Pick affordable
+			// suppliers and high bids before scoring travel, age and risk.
+			sort.SliceStable(buys, func(i, j int) bool { return buys[i].price < buys[j].price })
+			sort.SliceStable(sells, func(i, j int) bool { return sells[i].price > sells[j].price })
+			for _, b := range buys[:min(len(buys), 64)] {
+				if b.price >= sells[0].price {
+					break
+				}
+				first := approach[b.id]
+				if err := chartPaths(ctx, p, b.id, adj, reports, avoid, onward, queue); err != nil {
+					return nil, err
+				}
+				for _, s := range sells[:min(len(sells), 128)] {
+					margin := s.price - b.price
+					if margin <= 0 {
+						break
+					}
+					second, ok := onward[s.id]
+					if !ok || s.id == b.id {
+						continue
+					}
+					moves := first.moves + second.moves
+					turns := moves + 2
+					reserve := first.reserve + second.reserve
+					if turns > p.Turns || reserve >= p.Credits {
+						continue
+					}
+					budget := (p.Credits - reserve) / int64(b.price)
+					qty := int(min(budget, int64(free), int64(b.qty), int64(s.qty)))
+					profit := int64(qty) * int64(margin)
+					if profit <= reserve {
+						continue
+					}
+					buy, sell := reports[b.id], reports[s.id]
+					oldest := buy.ScannedAt
+					if sell.ScannedAt.Before(oldest) {
+						oldest = sell.ScannedAt
+					}
+					score := float64(profit-reserve) * float64(freshnessWeight(now.Sub(oldest))) / float64(turns)
+					if len(options) == 3 && score <= options[2].score {
+						continue
+					}
+					if avoid && reserve == 0 && slices.ContainsFunc(options, func(r RouteSuggestion) bool {
+						return r.BuySectorID == b.id && r.SellSectorID == s.id && r.Commodity == c && r.Reserve == 0
+					}) {
+						continue
+					}
+					path := append(pathTo(approach, b.id), pathTo(onward, s.id)[1:]...)
+					var risks []string
+					for _, sector := range path[1:] {
+						if risk := reports[sector].Risk; risk != "" && risk != "unverified" {
+							risks = append(risks, fmt.Sprintf("%d %s", sector, risk))
+						}
+					}
+					if len(risks) == 0 {
+						risks = []string{"none recorded"}
+					}
+					options = append(options, RouteSuggestion{
+						Commodity: c, BuySectorID: b.id, BuySectorName: buy.SectorName, SellSectorID: s.id, SellSectorName: sell.SectorName,
+						BuyPrice: b.price, SellPrice: s.price, BuyScannedAt: buy.ScannedAt, SellScannedAt: sell.ScannedAt,
+						BuySource: buy.provenance(now), SellSource: sell.provenance(now),
+						StepsToBuy: first.moves, StepsBuyToSell: second.moves, TotalMoves: moves, TotalTurns: turns,
+						TradeQty: qty, ProfitPerUnit: margin, ProfitPerTrip: profit, score: score, Reserve: reserve,
+						Unknown: first.unknown + second.unknown, Path: path, Risk: strings.Join(risks, ", "),
+					})
+					sort.SliceStable(options, func(i, j int) bool { return options[i].score > options[j].score })
+					options = options[:min(len(options), 3)]
 				}
 			}
 		}
 	}
-
-	return best, bestOK
+	return options, nil
 }
 
 func freshnessWeight(age time.Duration) int64 {
@@ -237,70 +296,24 @@ func extractCommodity(pi PortIntel, commodity string) (mode string, price int, q
 	}
 }
 
-func bfsDistances(start int, adjacency map[int][]int) map[int]int {
-	dist := map[int]int{start: 0}
-	queue := make([]int, 0, 64)
-	queue = append(queue, start)
-
-	for len(queue) > 0 {
-		n := queue[0]
-		queue = queue[1:]
-		for _, next := range adjacency[n] {
-			if _, ok := dist[next]; ok {
-				continue
-			}
-			dist[next] = dist[n] + 1
-			queue = append(queue, next)
-		}
-	}
-	return dist
-}
-
-func loadDiscoveredSectors(ctx context.Context, tx pgx.Tx, playerID string) (map[int]bool, error) {
-	rows, err := tx.Query(ctx, `SELECT sector_id FROM player_discoveries WHERE player_id=$1`, playerID)
+func loadDiscoveredAdjacency(ctx context.Context, tx pgx.Tx, playerID string) (map[int][]int, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT w.from_sector, w.to_sector FROM warps w
+		JOIN player_discoveries f ON f.player_id=$1 AND f.sector_id=w.from_sector
+		JOIN player_discoveries t ON t.player_id=$1 AND t.sector_id=w.to_sector
+		ORDER BY w.from_sector,w.to_sector
+	`, playerID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
-	out := make(map[int]bool, 64)
-	for rows.Next() {
-		var id int
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out[id] = true
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func loadDiscoveredAdjacency(ctx context.Context, tx pgx.Tx, discovered map[int]bool) (map[int][]int, error) {
-	rows, err := tx.Query(ctx, `SELECT from_sector, to_sector FROM warps`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	adj := make(map[int][]int, len(discovered))
-	for from := range discovered {
-		adj[from] = nil
-	}
-
+	adj := make(map[int][]int)
 	for rows.Next() {
 		var from, to int
 		if err := rows.Scan(&from, &to); err != nil {
 			return nil, err
 		}
-		if !discovered[from] || !discovered[to] {
-			continue
-		}
 		adj[from] = append(adj[from], to)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return adj, nil
+	return adj, rows.Err()
 }

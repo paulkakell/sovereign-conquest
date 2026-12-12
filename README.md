@@ -1,16 +1,23 @@
 # Sovereign Conquest
 
-Sovereign Conquest is a turn-based browser game built around an authoritative Go command engine, PostgreSQL state, and a single-page web client. This source version is **v01.07.01**.
+Sovereign Conquest is a turn-based browser game built around an authoritative Go command engine, PostgreSQL state, and a single-page web client. This source version is **v01.09.00**.
 
 ## Current release
 
-Version 01.07.01 updates the Go toolchain, verifies the image published to GHCR,
-restores demand at buying ports, closes free XP loops and delivers corporation chat
-to each member. PostgreSQL now records when each scheduled job is due.
+New players start in a protected sector with a port and an exit. Use **Travel**
+to scan, open **Trade** for a quote and **My map** to see discovered routes.
+Share a scan with your corporation or transfer a personally owned planet
+after reviewing the recipient and cargo.
 
-- [Release notes](docs/RELEASE_NOTES_01.07.01.md), [validation record](docs/VALIDATION_01.07.01.md) and [commit notes](docs/COMMIT_NOTES_01.07.01.md)
-- [Game commands and API examples](#commands) and [upgrade and rollback](docs/CONFIGURATION.md#upgrading-to-010701)
-- [User Management](docs/USER_MANAGEMENT.md), [password API](docs/API_PASSWORDS.md), [web file security](docs/WEB_FILE_SECURITY.md) and [database startup](docs/DATABASE_STARTUP.md)
+**Upgrading an existing game requires a tested PostgreSQL backup.** A planet
+with both owner fields populated becomes corporate, with its original player
+recorded as founder. New colonies belong to the individual. Stop old workers
+before migration. For rollback, restore the pre-upgrade database too.
+
+- [Player guide](docs/PLAYER_GUIDE.md), [corporations and planet transfers](docs/CORPORATIONS.md) and [intelligence and ships](docs/INTELLIGENCE.md)
+- [Configuration and production TLS](docs/CONFIGURATION.md), [database startup](docs/DATABASE_STARTUP.md), [migrations and reset procedures](docs/MIGRATIONS.md) and [operator checks](docs/OPERATIONS.md)
+- [Command API and ledger](docs/COMMANDS.md), [User Management](docs/USER_MANAGEMENT.md), [password API](docs/API_PASSWORDS.md) and [web file security](docs/WEB_FILE_SECURITY.md)
+- [Release notes](docs/RELEASE_NOTES_01.09.00.md), [validation](docs/VALIDATION_01.09.00.md), [branch audit](docs/BRANCH_AUDIT_01.09.00.md) and [commit notes](docs/COMMIT_NOTES_01.09.00.md)
 
 ## Community and support
 
@@ -26,20 +33,20 @@ receiving sponsorships requires an active GitHub Sponsors profile.
 
 ## Roadmap
 
-The [product and implementation roadmap](docs/ROADMAP.md) connects the game design to the evaluated codebase, with seven proposed releases and fifteen implementation packets. Start with its [implementation tracker](docs/ROADMAP.md#implementation-tracker) for dependencies, status, and acceptance criteria.
-
-The first milestone addresses database migration coverage, port demand, repeatable XP, transaction failures, session revocation, reset consistency, and release validation. Later milestones add durable actions, structured controls, shared intelligence, freight contracts, onboarding, protected conflict, relay objectives, and competitive seasons. Planned features and version numbers are proposals; the roadmap records evidence when implementation is delivered.
+The [implementation tracker](docs/ROADMAP.md#implementation-tracker) records
+delivery through SC-I08. The next milestone covers freight contracts, escrow
+and the first expedition. Proposed future versions are planning targets.
 
 ## GHCR image
 
 The repository publishes one combined API and web image:
 
 ```bash
-docker pull ghcr.io/paulkakell/sovereign-conquest:01.07.01
+docker pull ghcr.io/paulkakell/sovereign-conquest:01.09.00
 docker pull ghcr.io/paulkakell/sovereign-conquest:main
 ```
 
-`01.07.01` is the release image tag, available only after all release gates pass. Keep the previous `v01.07.00` digest only for emergency rollback. Stop all older API processes before starting the new version. The `main` tag moves after a validated push to the default branch. For the strongest reproducibility guarantee, set `SC_IMAGE` to a verified image digest.
+`01.09.00` is the release image tag, available only after all release gates pass. Retain the previous `v01.07.01` digest and its database backup for recovery. Stop all older API processes before starting the new version. The `main` tag moves after a validated push to the default branch. For the strongest reproducibility guarantee, set `SC_IMAGE` to a verified image digest.
 
 The publication workflow scans and smoke-tests the built image, checks the published configuration against that image and promotes the registry manifest by digest. It also emits a source SHA tag and provenance attestation.
 
@@ -55,12 +62,18 @@ Every state-changing game action is validated on the server and applied through 
 
 ```mermaid
 flowchart TD
-    Browser -->|Authenticated command| API
-    API -->|Command transaction| DB[(PostgreSQL)]
-    Worker[API timers] -->|Try job lock| Due{Job due?}
-    Due -->|Yes| Update[Apply work and advance deadline]
-    Update -->|One transaction| DB
-    Due -->|No| Wait[Wait for next check]
+    Terminal --> Parse[Command builder]
+    Controls --> Parse
+    Parse --> Preview[Preview costs and known risks]
+    Preview --> Confirm[Confirm command with receipt ID]
+    Confirm --> Auth[Check session and player]
+    Auth --> Action[Lock, recheck quote and apply action]
+    Action --> Commit[Commit state, event, journal and receipt]
+    Commit --> DB[(PostgreSQL)]
+    Jobs[Four scheduled jobs] --> Due[Lock and check deadline]
+    Due --> DB
+    Map[Personal map] --> Discover[Filter by authenticated discoveries]
+    Discover --> DB
 ```
 
 ## Command pane
@@ -103,20 +116,10 @@ Override the image without editing Compose:
 SC_IMAGE=ghcr.io/paulkakell/sovereign-conquest@sha256:<digest> docker compose up -d
 ```
 
-Update an existing deployment:
-
-```bash
-docker compose pull
-docker compose up -d --remove-orphans
-```
-
-Reset a development universe:
-
-```bash
-docker compose down -v
-docker compose pull
-docker compose up -d --remove-orphans
-```
+For a running installation, follow the [migration procedure](docs/MIGRATIONS.md).
+The [production overlay](docs/CONFIGURATION.md#required-production-settings) uses
+an external PostgreSQL host and verified CA. Set `BASE_TURNS=720` only if you
+want to trial a full day of turn storage. The default remains 100.
 
 The former standalone `web` service has been removed. Use `docker compose logs api` for the combined service. `docker compose build` is no longer part of the Compose deployment path.
 
@@ -125,7 +128,7 @@ The former standalone `web` service has been removed. Use `docker compose logs a
 A local source build remains available outside Compose:
 
 ```bash
-docker build -t sovereign-conquest:01.07.01 .
+docker build -t sovereign-conquest:01.09.00 .
 ```
 
 The combined image serves the API and web UI on port 8080. Production mode rejects weak secrets and database connections without transport verification.
@@ -135,6 +138,10 @@ The combined image serves the API and web UI on port 8080. Production mode rejec
 `main` is the only long-lived branch. Feature, release, and automated dependency branches are reviewed, merged when appropriate, and removed after disposition. Release history remains in `CHANGELOG.md` and the versioned files under `docs/`.
 
 ## Health and observability
+
+Administrators can check `GET /api/admin/jobs` for missed deadlines and
+consecutive failures. Monitor growth of receipts and journal entries and
+reconcile balances using the [operator guide](docs/OPERATIONS.md).
 
 - `GET /api/livez`: process liveness and version
 - `GET /api/readyz`: database readiness
@@ -164,7 +171,23 @@ PLANET COLONIZE [name]
 PLANET LOAD <commodity> <quantity>
 PLANET UNLOAD <commodity> <quantity>
 PLANET UPGRADE CITADEL
+INTEL LIST
+INTEL SHARE <sector>
+INTEL REVOKE <sector>
+PLANET TRANSFER <corporation> CONFIRM
 CORP INFO
+CORP ROSTER [page]
+CORP INVITES [page]
+CORP PENDING [page]
+CORP POLICY <OPEN|APPLICATION|INVITE>
+CORP APPLY <name>
+CORP CANCEL <name>
+CORP INVITE <username>
+CORP ACCEPT <username>
+CORP REJECT <username>
+CORP REVOKE <username>
+CORP KICK <username>
+CORP ROLE <username> <MEMBER|OFFICER|LEADER>
 CORP CREATE <name>
 CORP JOIN <name>
 CORP LEAVE
@@ -228,7 +251,10 @@ examples, security behavior and rollback guide](docs/USER_MANAGEMENT.md).
 
 ## Administrator season reset
 
-`/api/admin/soft_wipe` is enabled only when `ADMIN_SECRET` is configured. It requires an authenticated administrator bearer token and the separate `X-Admin-Secret` value.
+Only use `POST /api/admin/soft_wipe` for a backed-up casual game with
+`ADMIN_SECRET` configured. It requires an administrator session and the
+`X-Admin-Secret` header. Resetting now clears hull upgrades, XP and planets.
+Read the [full impact and recovery instructions](docs/MIGRATIONS.md).
 
 ## Validation
 
@@ -236,6 +262,8 @@ examples, security behavior and rollback guide](docs/USER_MANAGEMENT.md).
 # Use Go 1.27.5 and set SC_TEST_DATABASE_URL to a disposable PostgreSQL 16 database.
 python3 scripts/go_builder.py
 node --test scripts/*.test.cjs
+# Install Playwright 1.58 and set SC_CHROME to Chromium or Chrome.
+python3 scripts/test-player-browser.py
 cd server
 go mod verify
 go test -count=1 ./...

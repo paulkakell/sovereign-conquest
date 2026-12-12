@@ -35,7 +35,7 @@ jobs:
         run: node --test scripts/*.test.cjs
 
       - name: Publish validated toolchain release
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const finalize = require('./scripts/finalize-toolchain-release.cjs');

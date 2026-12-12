@@ -126,10 +126,8 @@ func mineSweep(ctx context.Context, tx pgx.Tx, p *Player) (phase2Result, error) 
 		remaining -= take
 		removed += take
 		newQty := mr.Qty - take
-		if newQty <= 0 {
-			_, _ = tx.Exec(ctx, "DELETE FROM mines WHERE sector_id=$1 AND owner_player_id=$2", p.SectorID, mr.OwnerPlayerID)
-		} else {
-			_, _ = tx.Exec(ctx, "UPDATE mines SET qty=$3 WHERE sector_id=$1 AND owner_player_id=$2", p.SectorID, mr.OwnerPlayerID, newQty)
+		if err := updateMinefield(ctx, tx, p.SectorID, mr.OwnerPlayerID, newQty); err != nil {
+			return phase2Result{}, err
 		}
 	}
 
@@ -142,6 +140,10 @@ func mineSweep(ctx context.Context, tx pgx.Tx, p *Player) (phase2Result, error) 
 }
 
 func applyMineStrike(ctx context.Context, tx pgx.Tx, p *Player) (respMsg string, logMsg string, err error) {
+	protected, err := IsProtectorateSector(ctx, tx, p.SectorID)
+	if err != nil || protected {
+		return "", "", err
+	}
 	corpID := p.CorpID
 
 	rows, err := tx.Query(ctx, `
@@ -193,14 +195,12 @@ func applyMineStrike(ctx context.Context, tx pgx.Tx, p *Player) (respMsg string,
 		}
 		remaining -= take
 		newQty := mr.Qty - take
-		if newQty <= 0 {
-			_, _ = tx.Exec(ctx, "DELETE FROM mines WHERE sector_id=$1 AND owner_player_id=$2", p.SectorID, mr.OwnerPlayerID)
-		} else {
-			_, _ = tx.Exec(ctx, "UPDATE mines SET qty=$3 WHERE sector_id=$1 AND owner_player_id=$2", p.SectorID, mr.OwnerPlayerID, newQty)
+		if err := updateMinefield(ctx, tx, p.SectorID, mr.OwnerPlayerID, newQty); err != nil {
+			return "", "", err
 		}
 	}
 
-	damage := mineDamageCredits(triggered)
+	damage := MineRepairCost(p.ShipType, triggered)
 	if damage > p.Credits {
 		damage = p.Credits
 	}
@@ -226,4 +226,13 @@ func mineDamageCredits(triggered int) int64 {
 		return 0
 	}
 	return int64(triggered) * mineDamagePerMine
+}
+
+func updateMinefield(ctx context.Context, tx pgx.Tx, sector int, owner string, qty int) error {
+	if qty <= 0 {
+		_, err := tx.Exec(ctx, "DELETE FROM mines WHERE sector_id=$1 AND owner_player_id=$2", sector, owner)
+		return err
+	}
+	_, err := tx.Exec(ctx, "UPDATE mines SET qty=$3 WHERE sector_id=$1 AND owner_player_id=$2", sector, owner, qty)
+	return err
 }

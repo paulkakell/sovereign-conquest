@@ -11,6 +11,8 @@ import (
 const (
 	maxCargoUpgrades = 20
 	maxTurnUpgrades  = 10
+	turnsPerUpgrade  = 10
+	cargoPerUpgrade  = 5
 )
 
 type shipDef struct {
@@ -20,17 +22,19 @@ type shipDef struct {
 	Price    int64
 }
 
+// Catalog turn values are bonuses above the configured base.
 var shipCatalog = []shipDef{
-	{Type: "SCOUT", CargoMax: 30, TurnsMax: 100, Price: 0},
-	{Type: "TRADER", CargoMax: 60, TurnsMax: 110, Price: 25000},
-	{Type: "FREIGHTER", CargoMax: 90, TurnsMax: 110, Price: 60000},
-	{Type: "INTERCEPTOR", CargoMax: 40, TurnsMax: 140, Price: 50000},
+	{Type: "SCOUT", CargoMax: 30, TurnsMax: 0, Price: 0},
+	{Type: "TRADER", CargoMax: 60, TurnsMax: 10, Price: 25000},
+	{Type: "FREIGHTER", CargoMax: 90, TurnsMax: 10, Price: 60000},
+	{Type: "INTERCEPTOR", CargoMax: 40, TurnsMax: 40, Price: 50000},
 }
 
 func findShipDef(shipType string) (shipDef, bool) {
 	st := strings.ToUpper(strings.TrimSpace(shipType))
 	for _, d := range shipCatalog {
 		if d.Type == st {
+			d.TurnsMax += BaseTurns()
 			return d, true
 		}
 	}
@@ -94,10 +98,11 @@ func shipyardInfo(p Player) string {
 	lines := []string{}
 	lines = append(lines, "SHIPYARD commands: SHIPYARD BUY {type} | SHIPYARD SELL | SHIPYARD UPGRADE {CARGO|TURNS}")
 	lines = append(lines, fmt.Sprintf("Current ship: %s (CargoMax=%d, TurnsMax=%d)", ship.Type, p.CargoMax, p.TurnsMax))
-	lines = append(lines, fmt.Sprintf("Upgrades: Cargo +%d (%d/%d), Turns +%d (%d/%d)", p.ShipCargoUpgrades*5, p.ShipCargoUpgrades, maxCargoUpgrades, p.ShipTurnUpgrades*10, p.ShipTurnUpgrades, maxTurnUpgrades))
+	lines = append(lines, fmt.Sprintf("Upgrades: Cargo +%d (%d/%d), Turns +%d (%d/%d)", p.ShipCargoUpgrades*cargoPerUpgrade, p.ShipCargoUpgrades, maxCargoUpgrades, p.ShipTurnUpgrades*turnsPerUpgrade, p.ShipTurnUpgrades, maxTurnUpgrades))
 	lines = append(lines, "Available ships:")
-	for _, d := range shipCatalog {
-		lines = append(lines, fmt.Sprintf("- %s: CargoMax=%d TurnsMax=%d Price=%d", d.Type, d.CargoMax, d.TurnsMax, d.Price))
+	for _, def := range shipCatalog {
+		d, _ := findShipDef(def.Type)
+		lines = append(lines, fmt.Sprintf("- %s: CargoMax=%d TurnsMax=%d Price=%d | %s", d.Type, d.CargoMax, d.TurnsMax, d.Price, ShipProfile(d.Type)))
 	}
 	lines = append(lines, fmt.Sprintf("Next cargo upgrade cost: %d", cargoUpgradeCost(p.ShipCargoUpgrades)))
 	lines = append(lines, fmt.Sprintf("Next turns upgrade cost: %d", turnsUpgradeCost(p.ShipTurnUpgrades)))
@@ -191,8 +196,8 @@ func shipyardUpgrade(p *Player, which string) (phase2Result, error) {
 		}
 		p.Credits -= cost
 		p.ShipCargoUpgrades++
-		p.CargoMax += 5
-		msg := fmt.Sprintf("Cargo upgraded (+5). New CargoMax=%d. Cost=%d.", p.CargoMax, cost)
+		p.CargoMax += cargoPerUpgrade
+		msg := fmt.Sprintf("Cargo upgraded (+%d). New CargoMax=%d. Cost=%d.", cargoPerUpgrade, p.CargoMax, cost)
 		return phase2Result{OK: true, Message: msg, Logs: []logToInsert{{kind: "ACTION", msg: msg}}}, nil
 	case "TURNS":
 		if p.ShipTurnUpgrades >= maxTurnUpgrades {
@@ -204,8 +209,8 @@ func shipyardUpgrade(p *Player, which string) (phase2Result, error) {
 		}
 		p.Credits -= cost
 		p.ShipTurnUpgrades++
-		p.TurnsMax += 10
-		msg := fmt.Sprintf("Turns capacity upgraded (+10). New TurnsMax=%d. Cost=%d.", p.TurnsMax, cost)
+		p.TurnsMax += turnsPerUpgrade
+		msg := fmt.Sprintf("Turns capacity upgraded (+%d). New TurnsMax=%d. Cost=%d.", turnsPerUpgrade, p.TurnsMax, cost)
 		return phase2Result{OK: true, Message: msg, Logs: []logToInsert{{kind: "ACTION", msg: msg}}}, nil
 	default:
 		return phase2Result{OK: false, Message: "Unknown upgrade type. Use CARGO or TURNS.", ErrorCode: "INVALID_UPGRADE"}, nil

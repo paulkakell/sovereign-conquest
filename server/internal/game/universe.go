@@ -2,9 +2,9 @@ package game
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -16,14 +16,63 @@ type UniverseConfig struct {
 }
 
 func EnsureUniverse(ctx context.Context, pool *pgxpool.Pool, cfg UniverseConfig) error {
-	var count int
-	if err := pool.QueryRow(ctx, "SELECT COUNT(1) FROM sectors").Scan(&count); err != nil {
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(77252007)"); err != nil {
+			return err
+		}
+		var n int
+		if err := tx.QueryRow(ctx, "SELECT COUNT(*) FROM sectors").Scan(&n); err != nil {
+			return err
+		}
+		var expected int
+		var valid bool
+		err := tx.QueryRow(ctx, `
+			SELECT sector_count, warp_count=(SELECT count(*) FROM warps)
+			AND port_count <= (SELECT count(*) FROM ports)
+			AND planet_count <= (SELECT count(*) FROM planets)
+			FROM universe_generation WHERE singleton
+		`).Scan(&expected, &valid)
+		if err == nil {
+			if !valid || n != expected {
+				return fmt.Errorf("incomplete universe: expected %d sectors and original topology, found %d sectors; restore the world backup", expected, n)
+			}
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		// Generation predating the completion marker was staged. Do not
+		// fill a partial map with fresh data or silently overwrite old titles.
+		var seed any
+		if n > 0 {
+			var complete bool
+			err := tx.QueryRow(ctx, `
+				SELECT EXISTS(SELECT FROM ports) AND EXISTS(SELECT FROM planets)
+				  AND NOT EXISTS(
+					SELECT FROM generate_series(1,$1::integer) AS g(i)
+					WHERE NOT EXISTS(SELECT FROM warps WHERE from_sector=i AND to_sector=(i%$1)+1)
+					OR NOT EXISTS(SELECT FROM warps WHERE to_sector=i AND from_sector=(i%$1)+1)
+				  )`, n).Scan(&complete)
+			if err != nil {
+				return err
+			}
+			if !complete {
+				return fmt.Errorf("incomplete legacy universe: missing ring, ports or planets; review the world backup before retrying")
+			}
+		} else {
+			seed = cfg.Seed
+			if err := generateUniverse(ctx, tx, cfg); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO universe_generation(seed,sector_count,warp_count,port_count,planet_count)
+			SELECT $1,(SELECT count(*) FROM sectors),(SELECT count(*) FROM warps),
+			       (SELECT count(*) FROM ports),(SELECT count(*) FROM planets)`, seed)
 		return err
-	}
-	if count > 0 {
-		return nil
-	}
+	})
+}
 
+func generateUniverse(ctx context.Context, tx pgx.Tx, cfg UniverseConfig) error {
 	if cfg.Sectors < 20 {
 		cfg.Sectors = 20
 	}
@@ -35,7 +84,7 @@ func EnsureUniverse(ctx context.Context, pool *pgxpool.Pool, cfg UniverseConfig)
 		name := fmt.Sprintf("Sector %d", i)
 		batch.Queue("INSERT INTO sectors(id, name) VALUES ($1, $2)", i, name)
 	}
-	br := pool.SendBatch(ctx, batch)
+	br := tx.SendBatch(ctx, batch)
 	if err := br.Close(); err != nil {
 		return err
 	}
@@ -62,7 +111,7 @@ func EnsureUniverse(ctx context.Context, pool *pgxpool.Pool, cfg UniverseConfig)
 			warpBatch.Queue("INSERT INTO warps(from_sector, to_sector, one_way) VALUES ($1,$2,false) ON CONFLICT DO NOTHING", to, i)
 		}
 	}
-	wbr := pool.SendBatch(ctx, warpBatch)
+	wbr := tx.SendBatch(ctx, warpBatch)
 	if err := wbr.Close(); err != nil {
 		return err
 	}
@@ -117,7 +166,7 @@ func EnsureUniverse(ctx context.Context, pool *pgxpool.Pool, cfg UniverseConfig)
 			eqMode, eqQty, eqBaseQty, eqBasePrice, eqRegen,
 		)
 	}
-	pbr := pool.SendBatch(ctx, portBatch)
+	pbr := tx.SendBatch(ctx, portBatch)
 	if err := pbr.Close(); err != nil {
 		return err
 	}
@@ -139,13 +188,10 @@ func EnsureUniverse(ctx context.Context, pool *pgxpool.Pool, cfg UniverseConfig)
 			i, name, prodOre, prodOrg, prodEq, storageMax,
 		)
 	}
-	plbr := pool.SendBatch(ctx, planetBatch)
+	plbr := tx.SendBatch(ctx, planetBatch)
 	if err := plbr.Close(); err != nil {
 		return err
 	}
-
-	// Small delay so the next immediate read sees committed data in some clients (mostly cosmetic)
-	time.Sleep(50 * time.Millisecond)
 
 	return nil
 }

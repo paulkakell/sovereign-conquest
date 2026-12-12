@@ -25,6 +25,9 @@ func EnsureProtectorateSectors(ctx context.Context, pool *pgxpool.Pool, seed int
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(77252007)"); err != nil {
+		return err
+	}
 	// Collect all sector IDs.
 	rows, err := tx.Query(ctx, "SELECT id FROM sectors ORDER BY id")
 	if err != nil {
@@ -178,8 +181,11 @@ func StartProtectorateTicker(ctx context.Context, pool *pgxpool.Pool, tickSecond
 func updateProtectorate(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, `
 		UPDATE sectors
-		SET protectorate_fighters = ($1::int + floor(random()*($2::int-$1::int+1)))::int
-		WHERE is_protectorate=true
+		SET protectorate_fighters = $1::int + (
+			(hashtextextended(id::text, h.next_seed) & 9223372036854775807) % ($2::int-$1::int+1)
+		)::int
+		FROM job_health h
+		WHERE h.name='protectorate_patrol' AND is_protectorate=true
 	`, protectorateMinFighters, protectorateMaxFighters)
 	return err
 }

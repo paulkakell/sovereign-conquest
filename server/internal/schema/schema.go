@@ -3,10 +3,11 @@ package schema
 import (
 	"context"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const ddl = `
+const scheduleDDL = `
 -- Introduced in 01.07.01. One durable deadline per recurring universe job.
 CREATE TABLE IF NOT EXISTS scheduled_jobs (
 	name text PRIMARY KEY,
@@ -14,7 +15,9 @@ CREATE TABLE IF NOT EXISTS scheduled_jobs (
 	next_due_at timestamptz NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS users (
+`
+
+const ddl = scheduleDDL + `CREATE TABLE IF NOT EXISTS users (
 	id text PRIMARY KEY,
 	username text NOT NULL UNIQUE,
 	password_hash text NOT NULL,
@@ -318,6 +321,5 @@ CREATE INDEX IF NOT EXISTS idx_direct_message_attachments_message_id ON direct_m
 `
 
 func Ensure(ctx context.Context, pool *pgxpool.Pool) error {
-	_, err := pool.Exec(ctx, ddl+userManagementDDL)
-	return err
+	return lockedSchema(ctx, pool, func(tx pgx.Tx) error { return migrate(ctx, tx, migrations) })
 }

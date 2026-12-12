@@ -1,6 +1,6 @@
 # Sovereign Conquest Configuration
 
-This guide describes the configuration contract for version 01.07.01.
+This guide describes the configuration contract for version 01.09.00.
 
 Web files must remain beneath `WEB_ROOT`. Version 01.06.11 rejects escaping or
 absolute symlinks, including indexes and SPA fallback pages. Safe relative links
@@ -10,7 +10,7 @@ continue to work. See [web file security and examples](WEB_FILE_SECURITY.md).
 
 `docker-compose.yml` is a local-development profile. It pulls the combined API and web image from GHCR and does not contain Docker build definitions. PostgreSQL remains a separate service on the internal Compose network.
 
-Both profiles default to `ghcr.io/paulkakell/sovereign-conquest:01.07.01`. Use that tag only after publication gates pass. A verified digest gives immutable image identity; the publication workflow can refresh a version tag when rebuilding its base images. `main` remains an explicit opt-in moving tag.
+Both profiles default to `ghcr.io/paulkakell/sovereign-conquest:01.09.00`. Use that tag only after publication gates pass. The publisher preserves numbered tags. Use a verified digest to pin the exact bytes. `main` remains an explicit opt-in moving tag.
 
 The Compose profile uses local database transport and publishes loopback-only development ports. Do not expose it directly to the public Internet.
 
@@ -21,16 +21,27 @@ The active GHCR workflow publishes:
 | Tag | Purpose |
 |---|---|
 | `main` | Moving image for the current default branch |
-| `01.07.01` | Release image; published after successful release gates |
-| `sha-<first-12-commit-characters>` | Source-specific traceability |
+| `01.09.00` | Release image; published after successful release gates |
+| `sha-<first-12-commit-characters>` | Initial validated image for that release commit |
+| `sha-<first-12-commit-characters>-<run-id>-<attempt>` | Unique release or scheduled rebuild candidate |
 
-The candidate image is scanned and smoke-tested against fresh PostgreSQL before public tags move. The same validated image is pushed and attested. Scans include unfixed vulnerabilities and explicitly reject every CVE listed in the 01.06.06 security review, regardless of severity.
+The publisher waits for CI, Build Validation and Database Startup to pass on
+the exact current main commit. It scans both images, starts each against a
+fresh TLS database and checks a protected spawn and a successful SCAN with
+the expected change in turns and XP. After pushing the combined candidate it
+compares the registry manifest with the tested configuration, promotes by
+digest, verifies every alias and attests provenance. A scheduled refresh
+only advances `main`. A retry preserves the existing numeric and source
+tags. To publish different bytes under a numbered tag, increment the
+version and validate the new commit. The 01.09.00 finalizer checks all four
+workflow results and preserves the previous Git tag before creating
+`v01.09.00`. Scans include unfixed vulnerabilities and explicitly reject every CVE listed in the 01.06.06 security review, regardless of severity.
 
 ## Compose image settings
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `SC_IMAGE` | `ghcr.io/paulkakell/sovereign-conquest:01.07.01` | Combined API and web image |
+| `SC_IMAGE` | `ghcr.io/paulkakell/sovereign-conquest:01.09.00` | Combined API and web image |
 | `SC_PULL_POLICY` | `always` | Pull on startup; use `missing` for cached releases or `never` for an already loaded local image |
 | `WEB_PORT` | `3000` | Browser-facing host port |
 | `API_PORT` | `8080` | Compatibility host port for direct API access |
@@ -70,7 +81,7 @@ repaired before the database becomes healthy. Existing rows and ownership remain
 See [database startup](DATABASE_STARTUP.md) for examples, restrictions, failures,
 and credential rollback.
 
-The API uses `DATABASE_URL=postgres://db:5432/?sslmode=disable` plus `PGUSER`,
+The two base profiles use `DATABASE_URL=postgres://db:5432/?sslmode=disable` plus `PGUSER`,
 `PGPASSWORD`, and `PGDATABASE` populated from the same Compose values. Passwords
 are passed literally; no URL encoding is needed. Standalone deployments can
 continue to supply their existing full `DATABASE_URL`.
@@ -148,13 +159,52 @@ The separate `healthcheck` command remains independent of startup configuration.
 
 ## Required production settings
 
-`APP_ENV=development` matches the bundled PostgreSQL service, which has no TLS configuration. Secret validation applies to every environment. `APP_ENV=production` additionally requires database transport protection. Changing only this value makes the bundled stack fail validation because `DATABASE_URL` is fixed to `sslmode=disable`.
+The bundled local database uses plaintext transport for development.
+For production, use a PostgreSQL 16 server with TLS enabled and a server
+certificate valid for its DNS name. Create a dedicated application role
+which owns the database objects, can create tables, indexes, triggers and
+functions in the application schema, and has no superuser rights. Protect
+browser traffic with a separate HTTPS reverse proxy.
 
-`DATABASE_URL`, `HTTP_ADDR`, and `WEB_ROOT` are fixed container settings, not `.env` overrides in these profiles. Configure PostgreSQL TLS and certificates in a separate Compose override before enabling production, for example setting the API's `DATABASE_URL` to `postgres://db:5432/?sslmode=verify-full&sslrootcert=/run/certs/ca.crt` with the matching CA mount and server certificate. Setting that URL alone does not enable TLS on PostgreSQL. HTTPS on a reverse proxy protects browser traffic, not this database connection. Other `APP_ENV` values do not enable production checks.
+Keep the existing application secrets and set `POSTGRES_USER`,
+`POSTGRES_PASSWORD` and `POSTGRES_DB` to the remote credentials. Add the
+following settings to your private environment file. Supply the URL without
+a username, password, database name, query string or fragment. The host path
+must be an existing PEM bundle readable by container UID 10001. Keep private
+keys outside the application.
+
+```dotenv
+SC_DATABASE_URL=postgres://database.example.org:5432/
+SC_DB_CA_FILE=/etc/sovereign-conquest/postgres-ca.pem
+```
+
+Use Docker Compose with `!reset` support. The override disables the local
+database and removes the local dependency. It forces `APP_ENV=production`,
+`SC_VERIFY_DB_IDENTITY=true` and `sslmode=verify-full`. The application reads
+the read-only CA bundle from `PGSSLROOTCERT=/run/certs/postgres-ca.pem`.
+A missing certificate, untrusted issuer, incorrect DNS name or plaintext
+server prevents startup. The local database recovery script never changes
+remote database credentials. A previously running local database may still
+exist on the host. Keep its volume until recovery is verified. Moving to a
+new database requires a separate backup and restore before first startup.
+
+```bash
+dc=(docker compose --env-file .env -f docker-compose.yml -f deploy/docker-compose.production.yml)
+"${dc[@]}" config --quiet
+"${dc[@]}" config --services  # expected service is api only
+"${dc[@]}" pull api
+"${dc[@]}" up -d --wait api
+"${dc[@]}" exec api /app/sovereign-api healthcheck
+```
+
+For the bind profile, replace `-f docker-compose.yml` with
+`-f deploy/docker-compose.bind.yml` in the same command and retain port 5000
+and the existing project name. Use the same two files for every subsequent
+maintenance command. Never print a rendered Compose environment in logs.
 
 | Setting | Purpose | Production requirement |
 |---|---|---|
-| `DATABASE_URL` | PostgreSQL connection | Must use `sslmode=require`, `verify-ca`, or `verify-full` |
+| `DATABASE_URL` | PostgreSQL connection | The overlay enforces `verify-full`. Direct legacy configurations accept `require` or `verify-ca`, which provide weaker identity checks |
 | `JWT_SECRET` | Signs user sessions | At least 32 characters from a cryptographic random source |
 | `INITIAL_ADMIN_USERNAME` | Bootstrap administrator name | Set to the intended operator account |
 | `INITIAL_ADMIN_PASSWORD` | Initial bootstrap value | 16-72 ASCII characters and unique to this deployment |
@@ -162,7 +212,7 @@ The separate `healthcheck` command remains independent of startup configuration.
 | `HTTP_ADDR` | API bind address | Defaults to `:8080` |
 | `WEB_ROOT` | Static web directory | Combined image uses `/app/web` |
 
-The service refuses production startup when these requirements are not met.
+Production validation rejects plaintext connections, repeated SSL mode parameters and plaintext fallback connections. Keep the production override enabled in every replica.
 
 ## Proxy configuration
 
@@ -176,13 +226,26 @@ Set `TRUST_PROXY_HEADERS=true` only when every request reaches the API through a
 |---|---:|---|
 | `UNIVERSE_SEED` | `2002` | Signed 64-bit generation seed; does not regenerate an existing map |
 | `UNIVERSE_SECTORS` | `200` | Initial map size; validation accepts 2-1000000; generation rounds 2-19 up to 20; existing maps are retained |
+| `SEASON_MODE` | `casual` | `casual` permits authorized HTTP resets. `competitive` and unrecognized nonempty modes block the legacy reset endpoint. |
+| `BASE_TURNS` | `100` | Integer from 100 through 720. Sets the base turn capacity for new pilots, resets and hulls. |
 | `TURN_REGEN_SECONDS` | `120` | Seconds per regenerated turn; minimum 10; applied on player actions/reads |
 | `PORT_TICK_SECONDS` | `60` | Port regeneration interval; `<=0` disables; positive values below 5 become 5 |
 | `PLANET_TICK_SECONDS` | `60` | Planet production interval; `<=0` disables; positive values below 5 become 5 |
 | `EVENT_TICK_SECONDS` | `60` | Event-generation interval; `<=0` disables; positive values below 10 become 10 |
 | `PROTECTORATE_TICK_SECONDS` | `60` | Protectorate update interval; `<=0` disables; positive values below 10 become 10 |
 
-Numeric parse errors currently fall back to application defaults; supply whole numbers rather than unit suffixes. Recreate the API after editing these values.
+Use whole seconds for intervals. An invalid `BASE_TURNS` blocks startup.
+For a one-day storage trial, set `BASE_TURNS=720` and
+`TURN_REGEN_SECONDS=120`. On startup, standard ship capacities are adjusted
+once, preserving upgrades, custom administrator overrides and stored turns.
+Increasing the cap gives existing players no free turns. If decreasing it
+would discard stored turns, startup refuses the change. Restore the previous
+base and let players spend their excess turns before retrying. Stop all API
+workers before changing this setting and keep every replica in agreement.
+
+Set `SEASON_MODE=competitive` to prevent a legacy reset. Full scored season
+settlement is a later roadmap item. Set `ADMIN_SECRET` to empty if resets
+should always be disabled.
 
 Port, planet, event and Protectorate timers share PostgreSQL job deadlines.
 Keep the same intervals on all replicas. The first check runs after one interval.
@@ -200,7 +263,12 @@ Check enabled jobs after the first interval with this read-only query.
 SELECT name, interval_seconds, next_due_at FROM scheduled_jobs ORDER BY name;
 ```
 
-A disabled job can retain an old row. Investigate repeated `scheduled task failed`
+An authenticated administrator can use `GET /api/admin/jobs` to inspect
+`enabled`, `interval_seconds`, `next_due_at`, `last_success_at`, `lag_seconds`,
+`last_failure_at` and `consecutive_failures`. Alert on repeated failures or
+persistent lag exceeding an enabled job's interval. The `job_runs` table
+records committed deadlines and outcomes. Restrict database access to trusted
+operators. A disabled job can retain an old row. Investigate repeated `scheduled task failed`
 errors or stale deadlines for enabled jobs. The structured `task` field identifies
 the job. Turn regeneration remains tied to player activity.
 
@@ -272,11 +340,17 @@ Compose no longer consumes build arguments. Manual `docker build` operations con
 | `GONOSUMDB` | Checksum exclusions for private modules |
 | `SC_BUILD_DNS` | Optional build-time resolver override |
 
-## Upgrading to 01.07.01
+Vendored builds compile without network module downloads. Network builds
+require checksum verification. Download or verification errors stop the
+build. Use narrowly scoped private module patterns where necessary.
+The builder no longer switches to public DNS or disables checksum validation
+during a retry.
+
+## Upgrading to 01.09.00
 
 1. Back up PostgreSQL and record the running image digest and settings. Keep the existing database, project name, volumes and secrets.
-2. Update any existing `SC_IMAGE` override to the verified digest or `ghcr.io/paulkakell/sovereign-conquest:01.07.01`. An old override takes precedence over the new Compose default.
-3. Pull the image, stop every old API worker, then start one new API. Startup creates `scheduled_jobs` if absent. Wait for readiness before adding other replicas with identical intervals. Mixed versions can double production.
+2. Update any existing `SC_IMAGE` override to the verified digest or `ghcr.io/paulkakell/sovereign-conquest:01.09.00`. An old override takes precedence over the new Compose default.
+3. Pull the image, stop every old API worker, then start one new API. Startup applies [ordered migrations](MIGRATIONS.md), including planet title normalization and economic opening balances. Review the mapping for any former dual-owned planets before restoring public access. Wait for readiness before adding replicas with matching rules and intervals.
 4. Check `/api/livez`, `/api/readyz` and `/api/version`, sign in and check the game log. Confirm scheduled updates, database connectivity and your monitoring alerts.
 
 For the root profile with a running database, use the following commands.
@@ -294,15 +368,21 @@ docker compose exec api /app/sovereign-api healthcheck
 
 ## Rollback
 
-For emergency rollback to 01.07.00, stop all new API workers and restore the
-previous configuration with the following image. Start **one API replica**.
-The previous binary ignores the new table. Keep it and all volumes intact.
-Recheck readiness, login and game state. Return to the corrected build promptly
-because the old image retains four high-severity findings and the gameplay bugs.
+For rollback to 01.07.01, close ingress, stop every API replica and preserve
+the upgraded database for audit and reconciliation. Restore the tested
+pre-upgrade backup into a separate PostgreSQL instance or volume. Restore
+the previous configuration, including its database and TLS settings, and
+run the following previously validated image against the restored database.
 
 ```dotenv
-SC_IMAGE=ghcr.io/paulkakell/sovereign-conquest@sha256:d806b65a1307f3f47389a7990fcd10e51b95b0a6596cb8a118142100f4c208dd
+SC_IMAGE=ghcr.io/paulkakell/sovereign-conquest@sha256:a3c28f544cdc65b4666940023e336664e9bdaf3df8418eb97f9088a98601b21b
 ```
+
+Verify readiness, authentication, cargo, treasury, planet ownership and job
+updates with one replica. Review transactions and moderation changes made
+after the backup before reopening access. Never delete volumes or bypass a
+migration checksum. The older binary cannot enforce the new ownership,
+receipt and journal rules against an upgraded database.
 
 Version 01.07.00 adds account moderation/session columns. Close public ingress before downgrading: 01.06.13 and older binaries do not enforce bans, suspensions or session revocation. Restore the recorded 01.06.13 image digest and prior configuration only under the maintenance procedure in [User Management](USER_MANAGEMENT.md#upgrade-and-rollback). Preserve database backups and moderation evidence; never delete volumes. Rotate JWT_SECRET and reconcile access restrictions before reopening an older release. Additive columns may remain, but older code ignores them.
 
@@ -320,7 +400,7 @@ python3 -m unittest discover -s scripts -p 'test_compose_config.py' -v
 
 The tests cover every `.env.example` key, required-value failures, image and
 port overrides, shared literal credentials, storage, health checks, and container
-hardening in both profiles. CI and image publication run these regressions.
+hardening in both profiles, plus the production overlay with and without required TLS inputs. CI and image publication run these regressions.
 
 Compose semantics were checked against the official
 [service reference](https://docs.docker.com/reference/compose-file/services/),

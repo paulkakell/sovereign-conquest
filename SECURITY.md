@@ -14,7 +14,7 @@ Use the corresponding versioned image or a verified image digest.
 
 The maintained application version is recorded in `VERSION`. Support does not
 mean the software is free of known defects; review the release notes and the
-[documented security and reliability findings](docs/CODE_REVIEW_01.06.04.md).
+[current security validation](docs/VALIDATION_01.09.00.md).
 
 ## Report a vulnerability privately
 
@@ -70,8 +70,17 @@ disrupting live games, accessing other players' data, or changing their assets.
 Use strong, unique secrets and verified TLS for production database connections.
 Keep PostgreSQL off public interfaces and place public application access behind
 TLS. Keep backups, pin deployment artifacts, and review release notes before
-upgrading. Follow the [upgrade and rollback procedure](docs/CONFIGURATION.md#upgrading-to-010701).
+upgrading. Follow the [upgrade and rollback procedure](docs/CONFIGURATION.md#upgrading-to-010900).
 Do not mix application versions against one game database. Use matching tick
 settings across replicas and monitor job failures. The current version enforces
 account restrictions and session revocation. Restrict access to administrative
 resets and back up the universe before a reset.
+
+## Game data and access
+
+Use the [production overlay](docs/CONFIGURATION.md#required-production-settings)
+to verify the database host and CA. Review [planet titles and backups](docs/MIGRATIONS.md)
+before upgrading. Restrict access to receipts, audit events, economic records and
+database backups. These can contain identifiers and private game history.
+Use the [operator checks](docs/OPERATIONS.md) to review job failures and
+journal mismatches. Keep competitive resets disabled until settlement is available.

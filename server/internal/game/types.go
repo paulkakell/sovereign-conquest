@@ -163,6 +163,9 @@ type SectorView struct {
 }
 
 type CommandRequest struct {
+	SeasonID  int    `json:"season_id,omitempty"`
+	RequestID string `json:"request_id,omitempty"`
+	Quote     string `json:"quote,omitempty"`
 	Type      string `json:"type"`
 	To        int    `json:"to,omitempty"`
 	Action    string `json:"action,omitempty"`    // subcommand (PLANET/CORP/MINE) or BUY/SELL
@@ -173,12 +176,14 @@ type CommandRequest struct {
 }
 
 type CommandResponse struct {
-	OK      bool        `json:"ok"`
-	Message string      `json:"message"`
-	Error   string      `json:"error,omitempty"`
-	State   PlayerState `json:"state"`
-	Sector  SectorView  `json:"sector"`
-	Logs    []LogEntry  `json:"logs,omitempty"`
+	RequestID string      `json:"request_id,omitempty"`
+	EventID   int64       `json:"event_id,omitempty"`
+	OK        bool        `json:"ok"`
+	Message   string      `json:"message"`
+	Error     string      `json:"error,omitempty"`
+	State     PlayerState `json:"state"`
+	Sector    SectorView  `json:"sector"`
+	Logs      []LogEntry  `json:"logs,omitempty"`
 }
 
 type LogEntry struct {

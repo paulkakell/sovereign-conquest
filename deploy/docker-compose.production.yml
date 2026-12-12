@@ -1,0 +1,19 @@
+# Overlay for either base Compose file. The remote role needs schema DDL rights.
+# Provide SC_DATABASE_URL without a query string and SC_DB_CA_FILE as a host path.
+services:
+  db:
+    profiles: ["local-only"]
+  api:
+    depends_on: !reset {}
+    environment:
+      APP_ENV: production
+      DATABASE_URL: "${SC_DATABASE_URL:?Set SC_DATABASE_URL to the external PostgreSQL URL without query parameters}?sslmode=verify-full"
+      PGSSLROOTCERT: /run/certs/postgres-ca.pem
+      SC_VERIFY_DB_IDENTITY: "true"
+    volumes:
+      - type: bind
+        source: ${SC_DB_CA_FILE:?Set SC_DB_CA_FILE to the PostgreSQL CA bundle}
+        target: /run/certs/postgres-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false

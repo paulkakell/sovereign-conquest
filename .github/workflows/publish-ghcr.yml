@@ -8,6 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   packages: write
   attestations: write
@@ -40,6 +41,7 @@ jobs:
             echo "version=$version"
             echo "image=$image"
             echo "short_sha=$short_sha"
+            echo "candidate=$image:sha-$short_sha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           } >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
@@ -72,7 +74,7 @@ jobs:
           pull: true
           provenance: false
           platforms: linux/amd64
-          tags: ${{ steps.release.outputs.image }}:sha-${{ steps.release.outputs.short_sha }}
+          tags: ${{ steps.release.outputs.candidate }}
           labels: |
             org.opencontainers.image.title=Sovereign Conquest
             org.opencontainers.image.version=${{ steps.release.outputs.version }}
@@ -97,7 +99,7 @@ jobs:
 
       - name: Verify both API runtime inventories
         env:
-          CANDIDATE_IMAGE: ${{ steps.release.outputs.image }}:sha-${{ steps.release.outputs.short_sha }}
+          CANDIDATE_IMAGE: ${{ steps.release.outputs.candidate }}
         run: |
           mkdir -p container-security
           python3 scripts/container-security-check.py inventory "$CANDIDATE_IMAGE" > container-security/combined-inventory.json
@@ -108,7 +110,7 @@ jobs:
         env:
           TRIVY_IGNOREFILE: /dev/null
         with:
-          image-ref: ${{ steps.release.outputs.image }}:sha-${{ steps.release.outputs.short_sha }}
+          image-ref: ${{ steps.release.outputs.candidate }}
           scanners: vuln
           format: json
           output: container-security/combined-trivy.json
@@ -141,7 +143,7 @@ jobs:
       - name: Smoke-test both release candidates
         shell: bash
         env:
-          SC_IMAGE: ${{ steps.release.outputs.image }}:sha-${{ steps.release.outputs.short_sha }}
+          SC_IMAGE: ${{ steps.release.outputs.candidate }}
           SC_EXPECTED_VERSION: ${{ steps.release.outputs.version }}
           SC_HOST_PORT: '18083'
           SC_NAME_PREFIX: candidate
@@ -152,6 +154,13 @@ jobs:
         run: |
           bash scripts/release-smoke.sh
           SC_IMAGE=sovereign-conquest-api:release-validation SC_EXPECT_WEB=false SC_HOST_PORT=18085 SC_NAME_PREFIX=candidateapi bash scripts/release-smoke.sh
+
+      - name: Require successful checks for this exact main commit
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { waitForChecks } = require('./scripts/release-gates.cjs');
+            await waitForChecks({ github, context, core });
 
       - name: Log in to GHCR after validation
         uses: docker/login-action@v3
@@ -169,7 +178,7 @@ jobs:
           SHORT_SHA: ${{ steps.release.outputs.short_sha }}
         run: |
           set -euo pipefail
-          candidate="$IMAGE:sha-$SHORT_SHA"
+          candidate="$IMAGE:sha-$SHORT_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           validated_id="$(jq -er '.image_id' container-security/combined-inventory.json)"
           config_digest="$(jq -er '.config_digest' container-security/combined-inventory.json)"
           [[ "$config_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -189,7 +198,38 @@ jobs:
             exit 1
           fi
           # Promote the verified single-platform manifest without wrapping it in an index.
-          for tag in "$VERSION" main; do
+          # Only an explicit registry not-found result permits creating a new
+          # immutable alias. Network errors and malformed replies stop promotion.
+          existing_digest() {
+            local ref="$IMAGE:$1" result
+            if result="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' 2>&1)"; then
+              jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$result"
+            elif [[ "$result" != "ERROR: $ref: not found" ]]; then
+              printf 'Could not verify existing registry reference %s.\n' "$ref" >&2
+              return 1
+            fi
+          }
+
+          tags=(main)
+          if [[ "$GITHUB_EVENT_NAME" != schedule ]]; then
+            numbered="$(existing_digest "$VERSION")"
+            source="$(existing_digest "sha-$SHORT_SHA")"
+            if [[ -n "$numbered" ]]; then
+              if [[ "$numbered" != "$source" ]]; then
+                printf 'Numeric version is already reserved by a different source.\n' >&2
+                exit 1
+              fi
+              printf 'Retaining release image %s at %s.\n' "$VERSION" "$numbered"
+            elif [[ -n "$source" && "$source" != "$digest" ]]; then
+              printf 'Source tag conflict. Refusing to move an immutable alias.\n' >&2
+              exit 1
+            elif [[ -n "$source" ]]; then
+              tags=("$VERSION" main)
+            else
+              tags=("sha-$SHORT_SHA" "$VERSION" main)
+            fi
+          fi
+          for tag in "${tags[@]}"; do
             docker buildx imagetools create --prefer-index=false --tag "$IMAGE:$tag" "$IMAGE@$digest"
             alias_digest="$(docker buildx imagetools inspect "$IMAGE:$tag" --format '{{json .Manifest}}' | jq -er '.digest')"
             if [[ "$alias_digest" != "$digest" ]]; then

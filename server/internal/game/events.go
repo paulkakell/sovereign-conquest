@@ -86,6 +86,10 @@ func applySectorEventOnEntry(ctx context.Context, tx pgx.Tx, p *Player) (respMsg
 
 	switch e.Kind {
 	case "INVASION":
+		protected, err := IsProtectorateSector(ctx, tx, p.SectorID)
+		if err != nil || protected {
+			return "", "", "", err
+		}
 		// Credits penalty on entry (capped at available credits).
 		penalty := int64(e.Severity) * 200
 		if penalty < 0 {
@@ -131,9 +135,9 @@ func createRandomEvent(ctx context.Context, tx pgx.Tx, rng *rand.Rand) error {
 	var sectorID int
 	var err error
 	if kind == "INVASION" {
-		err = tx.QueryRow(ctx, `SELECT id FROM sectors ORDER BY random() LIMIT 1`).Scan(&sectorID)
+		err = tx.QueryRow(ctx, `SELECT id FROM sectors WHERE NOT is_protectorate ORDER BY hashtextextended(id::text,$1),id LIMIT 1`, rng.Int63()).Scan(&sectorID)
 	} else {
-		err = tx.QueryRow(ctx, `SELECT sector_id FROM ports ORDER BY random() LIMIT 1`).Scan(&sectorID)
+		err = tx.QueryRow(ctx, `SELECT sector_id FROM ports ORDER BY hashtextextended(sector_id::text,$1),sector_id LIMIT 1`, rng.Int63()).Scan(&sectorID)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil

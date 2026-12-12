@@ -87,7 +87,7 @@ func TestCommandFailuresRollBack(t *testing.T) {
 		`},
 		{"log write fails after deposit", CommandRequest{Type: "CORP", Action: "DEPOSIT", Quantity: 12}, "ALTER TABLE logs ADD CHECK (kind <> 'ACTION')"},
 		{"player save fails after delivery", say, "ALTER TABLE players ADD CHECK (credits < 1000) NOT VALID"},
-		{"sector read fails after delivery", say, "DROP TABLE mines"},
+		{"sector read fails after delivery", say, "ALTER TABLE mines RENAME TO missing_mines"},
 		{"commit fails after delivery", say, `
 			ALTER TABLE logs ADD CONSTRAINT singleton_kind UNIQUE(kind) DEFERRABLE INITIALLY DEFERRED;
 		`},

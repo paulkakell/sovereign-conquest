@@ -1,5 +1,27 @@
 # Changelog
 
+## 01.09.00 - 2026-12-11
+
+[PR #51](https://github.com/paulkakell/sovereign-conquest/pull/51) combines the 01.07.02 fixes and 01.08.00 engine changes with the 01.09.00 feature release. See [roadmap SC-I01 through SC-I08](docs/ROADMAP.md#implementation-tracker).
+
+### Fixes
+
+- Apply ordered, checked migrations, protect spawn and reset state, and restore failed commands atomically. Persist job outcomes and reuse decisions after a retry to prevent duplicate or inconsistent updates (9c688e5, 064e180).
+- Recalculate previews at confirmation, reject stale quotes, and preserve permissions when replaying actions or reading shared information (d27b089, 94220d7).
+- Keep numbered images stable, verify database identity in the production override and require module checksums. Refresh x/crypto and GitHub Script and run the optional Nginx image as an unprivileged user (#35, #36, #50, 1f41418, 738ad77, c79d85d).
+
+### Additions
+
+- Add command receipts, economic reconciliation, typed events, scheduler health and configurable base turns (064e180, 0175746).
+- Provide personal maps, structured desktop and mobile controls, market observations, shared scans, suggested routes and ship specializations (0548c6a, 0175746).
+- Add corporation recruitment, delegated roles and confirmed transfers of personally owned planets with a permanent history (0175746).
+
+### Compatibility and upgrade
+
+- Keep 100 base turns and existing command names. Older clients may omit new receipt, season and quote fields. Strict decoding now rejects unknown fields and trailing JSON. Competitive mode blocks legacy resets.
+- New colonies are personal. Existing dual titles become corporate with the founder retained. Stop old workers and test a backup before migration. Rollback requires the previous database snapshot and matching image.
+- [Release notes](docs/RELEASE_NOTES_01.09.00.md) · [Validation](docs/VALIDATION_01.09.00.md) · [Commit notes](docs/COMMIT_NOTES_01.09.00.md) · [Reviewed branches](docs/BRANCH_AUDIT_01.09.00.md)
+
 ## 01.07.01 - 2026-12-11
 
 ### Security and release fixes
