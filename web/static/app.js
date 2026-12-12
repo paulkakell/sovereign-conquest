@@ -55,7 +55,6 @@
   const planetInfo = $("planetInfo");
 
   const sectorDetails = $("sectorDetails");
-  const portDetails = $("portDetails");
   const eventDetails = $("eventDetails");
   const logBox = $("log");
 
@@ -275,26 +274,9 @@
 
     sectorDetails.textContent = lines.join("\n");
 
-    // Port
-    renderPort(s.port);
-
     // Event
     renderEvent(s.event);
     flight.update(currentPlayer, s);
-  }
-
-  function renderPort(p) {
-    if (!p) {
-      portDetails.textContent = "No port in this sector.";
-      return;
-    }
-
-    const lines = [];
-    lines.push(`Port: ${p.name || "(spaceport)"}`);
-    lines.push(`Ore: ${p.ore_mode} Qty=${p.ore_qty} Price=${p.ore_price}`);
-    lines.push(`Organics: ${p.organics_mode} Qty=${p.organics_qty} Price=${p.organics_price}`);
-    lines.push(`Equipment: ${p.equipment_mode} Qty=${p.equipment_qty} Price=${p.equipment_price}`);
-    portDetails.textContent = lines.join("\n");
   }
 
   function renderEvent(e) {

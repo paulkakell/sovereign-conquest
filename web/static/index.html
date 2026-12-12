@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Sovereign Conquest</title>
-  <link rel="stylesheet" href="/style.css?v=01.09.01" />
+  <link rel="stylesheet" href="/style.css?v=01.10.00" />
 </head>
 <body>
   <div class="wrap">
@@ -60,6 +60,8 @@
       </div>
 
       <div id="authMsg" class="msg" role="status"></div>
+      <p class="pilot-intro">New pilot? <a href="https://sovereignconquest.org/docs/#start" target="_blank" rel="noopener noreferrer">Read the pilot guide (new tab)</a>
+        or open <strong>Your first trade</strong> above Travel after signing in.</p>
     </section>
 
     <section id="game" style="display:none">
@@ -104,6 +106,53 @@
         </div>
 
         <section class="card tools" aria-label="Flight controls">
+          <details id="tradeGuide">
+            <summary><strong>Your first trade</strong> <span id="guideProgress"></span></summary>
+            <div aria-live="polite" aria-atomic="true">
+              <section data-guide-panel="travelPanel">
+                <h3>Scan your starting sector</h3>
+                <p>Your first goal is to finish a delivery with more credits than you started with. Note your <strong>Sector</strong> number and <strong>Credits</strong> above. Leave your cargo space free until you find a buyer.</p>
+                <p>In <strong>Travel</strong>, press <strong>Scan</strong>. It spends one turn immediately. Look for “Scan complete” below the controls. Use <strong>Next</strong> at your own pace.</p>
+              </section>
+              <section data-guide-panel="travelPanel" hidden>
+                <h3>Scout a second port</h3>
+                <p>A warp connects two sectors. In <strong>Travel</strong>, select a numbered exit. Check the destination and risk. Entry hazards can cost credits. Choose <strong>Confirm</strong> to move one hop or <strong>Cancel</strong> to stay.</p>
+                <p>Check that your sector number changed. Scan ports until one shows <strong>BUY</strong> for a good your starting port sells. <strong>My map</strong> shows places you’ve visited. Use Travel to explore beyond them.</p>
+              </section>
+              <section data-guide-panel="intelPanel" hidden>
+                <h3>Find a price worth the trip</h3>
+                <p><strong>Port</strong> describes the station’s side. At SELL you buy from it. At BUY you sell to it.</p>
+                <p>In <strong>Intel</strong>, choose <strong>Market</strong>. Here the labels describe <em>your</em> actions. Look for a <strong>SELL @</strong> price higher than <strong>BUY @</strong> for the same good. No match? Scan another port and try again.</p>
+              </section>
+              <section data-guide-panel="intelPanel" hidden>
+                <h3>Write down the route before loading</h3>
+                <p>Choose <strong>Intel → Trade routes</strong>. Note the good, buying and selling sectors, prices and Path before switching panels. No route? Check your turns, credits and free space, then scan more ports.</p>
+                <p>For example, <strong>Path [23 7 23]</strong> starts at #23. Fly to #7, buy there, return to #23 and sell. That’s four turns, plus any scans. Use your own numbers and check the risks.</p>
+              </section>
+              <section data-guide-panel="tradePanel" hidden>
+                <h3>Buy a small load at the supplier</h3>
+                <p>Follow the first part of your path using <strong>Travel</strong>. At the supplier, open <strong>Trade</strong>, choose <strong>Buy from port</strong>, the good and a few units. Stay within stock, buyer demand and your free space (<strong>Cap</strong> minus <strong>Cargo</strong>).</p>
+                <p>Select <strong>Preview trade</strong>. Three ore at 12 each should show −36 credits. Confirm if the price still works. Check that Cargo rose and Credits fell.</p>
+              </section>
+              <section data-guide-panel="tradePanel" hidden>
+                <h3>Deliver the cargo and count your profit</h3>
+                <p>Use <strong>Travel</strong> to reach the buyer. In <strong>Trade</strong>, select <strong>Sell to port</strong>, the same good and quantity. Preview and confirm. If demand fell, sell fewer units or check <strong>Intel → Market</strong> for another buyer.</p>
+                <p>Three ore at 18 each bring in 54 credits. Subtract the 36 you paid for a gain of 18 before hazards. Check that Cargo fell and compare Credits with your starting balance.</p>
+              </section>
+              <section data-guide-panel="shipPanel" hidden>
+                <h3>Choose your next goal</h3>
+                <p>Scan again before repeating a run. If you keep filling the hold, compare upgrades at a Protectorate <strong>Shipyard</strong>. Keep enough money for another load. For a home base, save 1,500 credits and five turns to colonize via <strong>Planet</strong>.</p>
+                <p>Use <strong>Corporation</strong> to team up and share scans. XP raises your level. Enter <strong>RANKINGS</strong> in Command to see the season’s top ten by personal credits.</p>
+              </section>
+            </div>
+            <p id="guideHint"></p>
+            <div class="actions">
+              <button type="button" class="ghost" id="guideBack">Back</button>
+              <button type="button" id="guideNext">Next</button>
+              <button type="button" class="ghost" id="guideOpen"></button>
+              <a href="https://sovereignconquest.org/docs/#start" target="_blank" rel="noopener noreferrer">Full pilot guide (new tab)</a>
+            </div>
+          </details>
           <nav id="toolNav" aria-label="Actions">
             <button type="button" data-panel="travelPanel" aria-pressed="true">Travel</button>
             <button type="button" data-panel="tradePanel" aria-pressed="false">Trade</button>
@@ -389,14 +438,14 @@
     </section>
 
     <footer class="foot muted">
-      <small>v<span id="ver">01.09.01</span> | <a href="/bug.html" target="_blank" rel="noopener">Report A Bug</a></small>
+      <small>v<span id="ver">01.10.00</span> | <a href="/bug.html" target="_blank" rel="noopener">Report A Bug</a></small>
     </footer>
   </div>
 
-  <script src="/api.js?v=01.09.01"></script>
-  <script src="/commands.js?v=01.09.01"></script>
-  <script src="/flight.js?v=01.09.01"></script>
-  <script src="/admin-users.js?v=01.09.01"></script>
-  <script src="/app.js?v=01.09.01"></script>
+  <script src="/api.js?v=01.10.00"></script>
+  <script src="/commands.js?v=01.10.00"></script>
+  <script src="/flight.js?v=01.10.00"></script>
+  <script src="/admin-users.js?v=01.10.00"></script>
+  <script src="/app.js?v=01.10.00"></script>
 </body>
 </html>

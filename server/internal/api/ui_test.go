@@ -49,8 +49,11 @@ func TestVersionAndHelpEndpoints(t *testing.T) {
 		if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
 			t.Fatalf("unmarshal response: %v", err)
 		}
-		if len(payload.Help) == 0 {
-			t.Fatal("expected help lines")
+		guide := strings.Join(payload.Help, "\n")
+		for _, topic := range []string{"SCAN", "ROUTE", "Port SELL", "Port BUY", "TRADE BUY ORE 3", "PLANET TRANSFER", "RANKINGS"} {
+			if !strings.Contains(guide, topic) {
+				t.Errorf("pilot help missing %q", topic)
+			}
 		}
 	})
 }
