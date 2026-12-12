@@ -1,4 +1,4 @@
-FROM nginx:1.30.9-alpine
+FROM nginx:1.31.0-alpine
 
 # Apply Alpine fixes between base image releases. Run workers and master as
 # nginx, with the PID and cache in locations the runtime user can write.
