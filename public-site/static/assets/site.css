@@ -140,7 +140,7 @@ footer nav,.fine{gap:26px;flex-wrap:wrap;font-size:14px;color:#c1cbda}
   .wrap{width:89%}.brand{font-size:14px;gap:6px}.brand img{width:35px}.bar{gap:10px}.bar .small{min-height:36px;font-size:13px;padding-inline:12px;gap:6px}
   .hero{background-color:#070c14;background-size:145% auto;background-position:93% top}
   .hero:before{background:linear-gradient(180deg,transparent 20vw,#070c1466 40vw,#070c14 62vw)}
-  .hero .wrap{padding:49vw 0 44px;min-height:unset}.intro{width:100%}.version{display:none}
+  .hero .wrap{padding:49vw 0 44px;min-height:unset;display:block}.intro{width:100%}.hero .version{position:static;width:fit-content;margin-top:20px}
   .hero h1{font-size:clamp(42px,13.7vw,78px);margin:16px 0 20px}
   .eyebrow{font-size:10px}.summary{font-size:16px;line-height:1.55;max-width:440px}
   .actions{margin-top:24px;gap:11px}.btn{padding-inline:15px;gap:8px;min-height:48px;font-size:14px}

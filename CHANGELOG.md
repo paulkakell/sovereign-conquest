@@ -1,5 +1,12 @@
 # Changelog
 
+## 01.10.01 - 2026-12-12
+
+- **Versioning fix.** Replace the separate website release number from [#56](https://github.com/paulkakell/sovereign-conquest/pull/56) (`0d78898`) with the game version. Publish all three images with the same number, one Git tag and one release note.
+- **Additive.** Link the homepage and current roadmap milestone to player instructions for this release. Check that both public pages get updated with each version. Reserve 01.11.00 for freight and the first expedition.
+- **Compatibility.** No gameplay, API, migration or runtime configuration changes. Build the website from the repository root with `docker build -f public-site/Dockerfile .`. Update automation that follows `site-v` Git tags to use the shared `v` tag. Existing image names and historical tags still work.
+- [Release and commit notes](docs/RELEASE_NOTES_01.10.01.md) · [Game rollback](docs/CONFIGURATION.md#rollback) · [Website rollback](docs/PUBLIC_SITE.md#update-and-rollback)
+
 ## 01.10.00 - 2026-12-12
 
 - **Additive.** Help new pilots find a customer before buying cargo. Add a seven-step walkthrough above Travel, reorganize Help and expand the [player manual](docs/PLAYER_GUIDE.md) with a worked trade, return goals, troubleshooting and progression (d4a7f72).

@@ -16,29 +16,20 @@ const missing = () => { throw Object.assign(new Error('missing'), { status: 404 
 
 function fixture() {
   const state = { main: sha, tag: null, release: null, aliases: new Map(), writes: [],
-    raw, version: '01.00.00', notes: '# Site notes' };
+    raw, version: '01.00.00', notes: '# Combined notes' };
   const context = { repo: { owner: 'paulkakell', repo: 'sovereign-conquest' },
     ref: 'refs/heads/main', eventName: 'push', sha };
   const env = { IMAGE: image, GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '3',
     SITE_CONFIG: config, SITE_VERSION: state.version, SITE_DIGEST: hash };
   const git = {
     getRef: async ({ref}) => {
-      assert.equal(ref, 'tags/site-v01.00.00');
+      assert.equal(ref, 'tags/v01.00.00');
       return state.tag ? { data: { object: { type: 'commit', sha: state.tag } } } : missing();
-    },
-    createRef: async ({ref, sha}) => {
-      assert.equal(ref, 'refs/tags/site-v01.00.00');
-      state.tag = sha;
-      state.writes.push('tag');
     },
   };
   const repos = {
     getBranch: async () => ({data: {commit: {sha: state.main}}}),
     getReleaseByTag: async () => state.release ? {data: state.release} : missing(),
-    createRelease: async args => {
-      state.release = { ...args, published_at: '2026-12-12T00:00:00Z' };
-      state.writes.push('release');
-    },
   };
   const docker = (...args) => {
     if (args[0] === 'image' && args[1] === 'inspect') return JSON.stringify({
@@ -71,8 +62,8 @@ function fixture() {
     return JSON.stringify({ digest: state.aliases.get(args[3]) });
   };
   const read = path => {
-    if (path === 'public-site/VERSION') return state.version;
-    assert.equal(path, 'docs/RELEASE_NOTES_site_01.00.00.md');
+    if (path === 'VERSION') return state.version;
+    assert.equal(path, 'docs/RELEASE_NOTES_01.00.00.md');
     return state.notes;
   };
   const request = async (url, options) => {
@@ -93,12 +84,13 @@ function fixture() {
 test('site promotion uses one verified manifest and never replaces the game release', async () => {
   const { state, options } = fixture();
   assert.equal(await push(options), hash);
-  assert.deepEqual(await publish(options), {tag: 'site-v01.00.00', ref: image + '@' + hash, mirror});
+  assert.deepEqual(await publish(options), {tag: 'v01.00.00', ref: image + '@' + hash, mirror});
   assert.deepEqual(state.writes, [image + ':sha-aaaaaaaaaaaa-42-3', mirror, image + ':sha-aaaaaaaaaaaa',
-    image + ':01.00.00', image + ':main', 'tag', 'release']);
-  assert.equal(state.release.make_latest, 'false');
-  assert.equal(state.release.target_commitish, sha);
-  assert.equal(state.release.body, state.notes);
+    image + ':01.00.00', image + ':main']);
+  assert.equal(state.tag, null);
+  assert.equal(state.release, null);
+  state.tag = sha;
+  state.release = {tag_name: 'v01.00.00', published_at: '2026-12-12', body: state.notes};
   state.writes.length = 0;
   await publish(options);
   assert.deepEqual(state.writes, [image + ':main']);
@@ -110,6 +102,11 @@ for (const [name, change] of [
   ['feature branch', (s, o) => { o.context.ref = 'refs/heads/other'; }],
   ['stale main', s => { s.main = 'e'.repeat(40); }],
   ['bad version', s => { s.version = '1.0.0'; }],
+  ['different version from game', (s, o) => { o.env.SITE_VERSION = '01.00.01'; }],
+  ['conflicting shared notes', s => {
+    s.tag = sha;
+    s.release = {tag_name: 'v01.00.00', published_at: '2026-12-12', body: 'different'};
+  }],
   ['absent notes', s => { s.notes = ' '; }],
   ['wrong manifest bytes', s => { s.raw += ' '; }],
   ['wrong configuration', (s, o) => { o.env.SITE_CONFIG = hash; }],

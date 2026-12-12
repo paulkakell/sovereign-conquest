@@ -1,4 +1,4 @@
-# Operations and API checks for 01.10.00
+# Operations and API checks for 01.10.01
 
 Use the [deployment settings](CONFIGURATION.md) for installation and the
 [player guide](PLAYER_GUIDE.md) for the browser controls. Run write checks on
@@ -19,6 +19,10 @@ that the walkthrough loads, then return to the flight controls and compare
 the pilot's credits, cargo and location with the starting values. Reading
 the instructions should leave all three unchanged. Check the
 [public documentation](PUBLIC_SITE.md#verify-and-troubleshoot) separately.
+Compare the website's `X-Site-Version` response header, the guide footer and
+the roadmap's current release with the portal's `/api/version`. All should
+read `01.10.01`. If they differ, check each running image and any cached
+pages at the reverse proxy.
 
 The remaining examples use HTTPS and a current bearer session. Replace the
 placeholders at request time. Keep tokens out of URLs, shell history, logs
@@ -176,5 +180,5 @@ audit tables. Encrypt and restrict backups. Rehearse a restore in a separate
 empty database using the [backup and restore procedure](MIGRATIONS.md).
 Verify sign-in, protected spawn, balances, titles, job progress and alert
 delivery before reopening access. For a downgrade, follow the
-[rollback procedure](CONFIGURATION.md#rollback). A return to 01.09.01
-keeps the current database.
+[rollback procedure](CONFIGURATION.md#rollback). Returning to game 01.10.00
+and website 01.01.00 keeps the current database.

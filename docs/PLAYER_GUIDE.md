@@ -1,8 +1,10 @@
-# Flying in Sovereign Conquest 01.10.00
+# Flying in Sovereign Conquest 01.10.01
 
 **Make your first profit by finding a buyer before you load your ship.** Your starting port sells all three goods. It will gladly take your credits, but it won't buy your cargo back. Leave with an empty hold, find a port that pays more, then bring it a small order.
 
 [Practice without an account](https://sovereignconquest.org/docs/#practice) · [First flight](#your-first-trading-run) · [Worked example](#a-four-turn-trade) · [What to do next](#7-choose-your-next-goal) · [Stuck?](#when-something-goes-wrong) · [Command reference](#command-reference)
+
+**Which guide fits my game?** Compare the number beside **Report A Bug** with the one at the bottom of the [pilot guide](https://sovereignconquest.org/docs/) and [roadmap](https://sovereignconquest.org/roadmap/). Look under **Available now** for features you can use. If your server runs an older version, open **Help** in the game for its commands.
 
 ## Your first trading run
 

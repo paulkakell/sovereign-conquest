@@ -13,8 +13,7 @@ package = "https://github.com/users/paulkakell/packages/container/package/sovere
 screenshots = os.getenv("SITE_SCREENSHOTS")
 chrome = os.getenv("SC_CHROME") or shutil.which("google-chrome") or shutil.which("chromium")
 root = Path(__file__).resolve().parents[1]
-game_version = (root / "VERSION").read_text().strip()
-site_version = (root / "public-site" / "VERSION").read_text().strip()
+version = (root / "VERSION").read_text().strip()
 paths = ["/", "/docs/", "/roadmap/"]
 
 
@@ -78,6 +77,19 @@ with sync_playwright() as playwright:
             assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth"), (width, path)
             hrefs = set(tab.locator("a").evaluate_all("links => links.map(a=>a.getAttribute('href'))"))
             assert {portal, repository} <= hrefs
+            assert response.headers["x-site-version"] == version
+            assert repository + "/releases/tag/v" + version in hrefs
+            assert not any("/releases/tag/site-v" in href for href in hrefs)
+            assert tab.locator(".fine a").first.inner_text() == "Release " + version
+            if path == "/docs/":
+                assert version in tab.locator("#release h2").inner_text()
+            elif path == "/roadmap/":
+                assert version in tab.locator(".milestone").first.inner_text()
+                assert "/docs/#release" in hrefs
+            else:
+                assert tab.locator(".version").is_visible()
+                assert version in tab.locator(".version").inner_text()
+                assert "/docs/#release" in hrefs
             for href in hrefs:
                 url = urlsplit(urljoin(base + path, href))
                 if url.netloc == "127.0.0.1:8080":
@@ -91,7 +103,9 @@ with sync_playwright() as playwright:
             if path == "/docs/":
                 practice(tab)
             if path != "/roadmap/":
-                assert {package + "?tag=" + game_version, package + "?tag=site-" + site_version, package + "-site"} <= hrefs
+                assert {package + "?tag=" + version, package + "?tag=site-" + version, package + "-site"} <= hrefs
+                prefix = "docker pull ghcr.io/paulkakell/sovereign-conquest:"
+                assert tab.locator(".command code").all_text_contents() == [prefix + version, prefix + "site-" + version]
                 for button in tab.locator(".copy").all():
                     button.click()
                     text = tab.evaluate("navigator.clipboard.readText()")

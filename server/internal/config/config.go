@@ -7,7 +7,7 @@ import (
 
 const (
 	AppName = "Sovereign Conquest"
-	Version = "01.10.00"
+	Version = "01.10.01"
 )
 
 type Config struct {

@@ -1,6 +1,6 @@
 # Sovereign Conquest
 
-Sovereign Conquest is a turn-based browser game built around an authoritative Go command engine, PostgreSQL state, and a single-page web client. This source version is **v01.10.00**.
+Sovereign Conquest is a turn-based browser game built around an authoritative Go command engine, PostgreSQL state, and a single-page web client. This source version is **v01.10.01**.
 
 ## New pilot? Start here
 
@@ -18,10 +18,10 @@ you. A port marked **BUY** is your customer.
 
 | Service | Address | Docker image on GitHub Container Registry |
 | --- | --- | --- |
-| Public website | [sovereignconquest.org](https://sovereignconquest.org/) | [sovereign-conquest-site:01.01.00](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest-site) and [anonymous mirror](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest?tag=site-01.01.00) |
-| Game portal | [portal.sovereignconquest.org](https://portal.sovereignconquest.org/) | [sovereign-conquest:01.10.00](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest?tag=01.10.00) |
+| Public website | [sovereignconquest.org](https://sovereignconquest.org/) | [sovereign-conquest-site:01.10.01](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest-site) and [anonymous mirror](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest?tag=site-01.10.01) |
+| Game portal | [portal.sovereignconquest.org](https://portal.sovereignconquest.org/) | [sovereign-conquest:01.10.01](https://github.com/users/paulkakell/packages/container/package/sovereign-conquest?tag=01.10.01) |
 
-The [website](public-site/) serves the introduction, [public roadmap](https://sovereignconquest.org/roadmap/) and [documentation](https://sovereignconquest.org/docs/) from a separate container. It has its own version and release cycle. The site holds no player sessions or game credentials. The portal serves the game client and API.
+The [website](public-site/) serves the introduction, [public roadmap](https://sovereignconquest.org/roadmap/) and [documentation](https://sovereignconquest.org/docs/) from a separate container. The game, bundled database and site use one [version](VERSION), one Git tag and one set of release notes. The site holds no player sessions or game credentials. The portal serves the game client and API.
 
 Use the [website Compose file](public-site/compose.yml) with the [deployment and reverse proxy guide](docs/PUBLIC_SITE.md). For a local preview on port 3001, run the following from the repository root.
 
@@ -30,13 +30,16 @@ docker compose --env-file /dev/null -f public-site/compose.yml up -d --wait
 curl -fsS http://127.0.0.1:3001/healthz
 ```
 
-## Current game release
+## Current release
 
-**01.10.00 adds a guided first trade, clearer port quotes and task-based Help.**
-Gameplay rules and the database schema are unchanged from 01.09.01.
+**01.10.01 gives the game and public site the same version number.**
+Open [What’s new](https://sovereignconquest.org/docs/#release) for player instructions
+and compare the footer with the version on the sign-in screen. Each release
+updates the public guide and [roadmap](docs/ROADMAP.md). Freight jobs and
+the first expedition are planned for 01.11.00. This patch preserves the
+first-trade walkthrough, game rules and database schema from 01.10.00.
 
-The
-PostgreSQL image includes its startup and health scripts. When upgrading an
+The PostgreSQL image includes its startup and health scripts. When upgrading an
 existing stack, keep the database storage and remove any old script mount
 at `/opt/sc-db`. Follow the [Dockhand instructions](docs/DATABASE_STARTUP.md#upgrade-an-existing-dockhand-stack)
 before redeploying.
@@ -49,7 +52,7 @@ before migration. For rollback, restore the pre-upgrade database too.
 - [Player guide](docs/PLAYER_GUIDE.md), [corporations and planet transfers](docs/CORPORATIONS.md) and [intelligence and ships](docs/INTELLIGENCE.md)
 - [Configuration and production TLS](docs/CONFIGURATION.md), [database startup](docs/DATABASE_STARTUP.md), [migrations and reset procedures](docs/MIGRATIONS.md) and [operator checks](docs/OPERATIONS.md)
 - [Command API and ledger](docs/COMMANDS.md), [User Management](docs/USER_MANAGEMENT.md), [password API](docs/API_PASSWORDS.md) and [web file security](docs/WEB_FILE_SECURITY.md)
-- [01.10.00 release notes](docs/RELEASE_NOTES_01.10.00.md) and [website 01.01.00 notes](docs/RELEASE_NOTES_site_01.01.00.md)
+- [01.10.01 release notes](docs/RELEASE_NOTES_01.10.01.md) and [release checklist](docs/PUBLIC_SITE.md#build-and-release)
 
 ## Community and support
 
@@ -75,9 +78,9 @@ The game and its bundled PostgreSQL 16 service use two tags in the same package.
 The third image serves the independent website.
 
 ```bash
-docker pull ghcr.io/paulkakell/sovereign-conquest:01.10.00
-docker pull ghcr.io/paulkakell/sovereign-conquest:db-01.10.00
-docker pull ghcr.io/paulkakell/sovereign-conquest:site-01.01.00
+docker pull ghcr.io/paulkakell/sovereign-conquest:01.10.01
+docker pull ghcr.io/paulkakell/sovereign-conquest:db-01.10.01
+docker pull ghcr.io/paulkakell/sovereign-conquest:site-01.10.01
 ```
 
 Use the numbered tags after publication or pin verified digests with `SC_IMAGE`
@@ -133,7 +136,7 @@ changing the database name, role or password. Keep the existing data volume.
 For a **new** local installation, save [docker-compose.yml](docker-compose.yml)
 and [.env.example](.env.example) in the same directory. Compose pulls both
 images from GHCR. Existing installations should follow the
-[upgrade procedure](docs/CONFIGURATION.md#upgrading-to-011000) instead.
+[upgrade procedure](docs/CONFIGURATION.md#upgrading-to-011001) instead.
 
 ```bash
 cp .env.example .env
@@ -161,8 +164,9 @@ The former standalone `web` service has been removed. Use `docker compose logs a
 A local source build remains available outside Compose:
 
 ```bash
-docker build -t sovereign-conquest:01.10.00 .
-docker build -t sovereign-conquest:db-01.10.00 ./docker/db
+docker build -t sovereign-conquest:01.10.01 .
+docker build -t sovereign-conquest:db-01.10.01 ./docker/db
+docker build -f public-site/Dockerfile -t sovereign-conquest:site-01.10.01 .
 ```
 
 The combined image serves the API and web UI on port 8080. Production mode rejects weak secrets and database connections without transport verification.

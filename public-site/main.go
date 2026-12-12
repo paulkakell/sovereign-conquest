@@ -18,12 +18,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"sovereignconquest/release"
 )
 
-//go:embed VERSION
-var release string
-
-var version = strings.TrimSpace(release)
+var version = release.Version()
 
 const policy = "default-src 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; " +
 	"form-action 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self'; style-src-attr 'none'; " +
@@ -87,6 +86,10 @@ func loadSite(files fs.FS) (site, error) {
 		data, err := fs.ReadFile(files, name)
 		if err != nil {
 			return err
+		}
+		// Render once, before hashing, so a release change invalidates cached pages.
+		if _, ok := pages[name]; ok {
+			data = bytes.ReplaceAll(data, []byte("{{VERSION}}"), []byte(version))
 		}
 		s[route] = asset{body: data, mime: mime, etag: fmt.Sprintf(`"%x"`, sha256.Sum256(data))}
 		return nil

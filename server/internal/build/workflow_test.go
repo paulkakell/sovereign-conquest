@@ -96,7 +96,7 @@ func TestGHCRPublishWorkflowBuildsAndValidatesReleaseImage(t *testing.T) {
 		"- name: Smoke-test both release candidates",
 		"SC_DB_IMAGE: ${{ steps.release.outputs.db_candidate }}",
 		"SC_IMAGE: ${{ steps.release.outputs.candidate }}",
-		"await waitForChecks({ github, context, core });",
+		"await waitForChecks({ github, context, core, requireSite: true });",
 		"- name: Log in to GHCR after validation",
 		"- name: Push validated database image",
 		"bash scripts/publish-image.sh database",

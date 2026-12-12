@@ -1,17 +1,22 @@
 # Sovereign Conquest roadmap
 
-Document 00.03.01, revised December 12, 2026. Application version **01.10.00**.
+Release **01.10.01**, revised December 12, 2026.
 
-The [public roadmap](https://sovereignconquest.org/roadmap/) summarizes the milestones here. The [independent website](PUBLIC_SITE.md) has its own `site-v01.01.00` release. Keep public descriptions, links and release labels in sync when publishing site updates.
+The game, [public site](PUBLIC_SITE.md) and [public roadmap](https://sovereignconquest.org/roadmap/)
+share the release number in [VERSION](../VERSION). With every release, update
+the [player instructions](https://sovereignconquest.org/docs/#release), examples
+for new features and the roadmap to match what players can use.
 
 ## Version and scope
 
-01.10.00 adds a [self-paced first trade](PLAYER_GUIDE.md) using the existing
-economy. The public practice flight uses example prices without a pilot account.
-Freight contracts, escrow and the mission-based expedition remain planned.
+The current patch aligns release numbering without changing gameplay.
+[01.10.00](https://github.com/paulkakell/sovereign-conquest/pull/56) introduced
+the [self-paced first trade](PLAYER_GUIDE.md) using the existing economy.
+The public practice flight uses example prices without a pilot account.
+Freight contracts, escrow and the mission-based expedition remain planned for M4.
 
-This revision reconciles the original plan with [PR #49](https://github.com/paulkakell/sovereign-conquest/pull/49)
-and [PR #51](https://github.com/paulkakell/sovereign-conquest/pull/51).
+The plan incorporates [PR #49](https://github.com/paulkakell/sovereign-conquest/pull/49),
+[PR #51](https://github.com/paulkakell/sovereign-conquest/pull/51) and the pilot guide.
 The tracker below and Section 16 give the current release sequence. The
 original design, historical validation, assessment, provisional versions
 and references in Sections 1 through 15 and 17 through 19 remain available
@@ -48,12 +53,12 @@ Later targets may move based on playtesting. See Section 16 for acceptance crite
 | [SC-I06. Persist scheduled work and centralize balance rules](#sc-i06-persist-scheduled-work-and-centralize-balance-rules) | M2 | SC-I05; ordered migrations | Delivered. [Turn rules](INTELLIGENCE.md) and [job status](OPERATIONS.md), 0175746 and 064e180 |
 | [SC-I07. Consolidate the browser contract, then add structured actions and map](#sc-i07-consolidate-the-browser-contract-then-add-structured-actions-and-map) | M3 | SC-I05; parallel with SC-I06 | Delivered. [Map, controls and previews](PLAYER_GUIDE.md), d27b089 and 0548c6a |
 | [SC-I08. Extend intel, practical loadouts, and corporation permissions](#sc-i08-extend-intel-practical-loadouts-and-corporation-permissions) | M3 | SC-I05, SC-I06; UI also SC-I07 | Delivered. [Intelligence and ships](INTELLIGENCE.md), [recruitment and confirmed title transfer](CORPORATIONS.md), 0175746 |
-| [SC-I09. Implement one freight state machine for NPC and player contracts](#sc-i09-implement-one-freight-state-machine-for-npc-and-player-contracts) | M4 | SC-I05, SC-I06, SC-I08 | Planned |
-| [SC-I10. Deliver the first expedition and a useful return screen](#sc-i10-deliver-the-first-expedition-and-a-useful-return-screen) | M4 | SC-I07, SC-I09 | Planned |
-| [SC-I11. Implement exposure, encounters, retreat, and recovery before losses](#sc-i11-implement-exposure-encounters-retreat-and-recovery-before-losses) | M5 | SC-I05-SC-I10 | Planned |
-| [SC-I12. Add bounded escorts and relay supply/control](#sc-i12-add-bounded-escorts-and-relay-supplycontrol) | M5 | SC-I09, SC-I11 | Planned |
-| [SC-I13. Replace soft wipe with an audited season transition](#sc-i13-replace-soft-wipe-with-an-audited-season-transition) | M6 | SC-I05, SC-I06, SC-I12 | Planned |
-| [SC-I14. Run the complete multiplayer pilot and tune from evidence](#sc-i14-run-the-complete-multiplayer-pilot-and-tune-from-evidence) | M6; M5 pilot | M5 for noncompetitive pilot; M6 for scored trial | Planned |
+| [SC-I09. Implement one freight state machine for NPC and player contracts](#sc-i09-implement-one-freight-state-machine-for-npc-and-player-contracts) | M4 | SC-I05, SC-I06, SC-I08 | Target 01.11.00 |
+| [SC-I10. Deliver the first expedition and a useful return screen](#sc-i10-deliver-the-first-expedition-and-a-useful-return-screen) | M4 | SC-I07, SC-I09 | Target 01.11.00 |
+| [SC-I11. Implement exposure, encounters, retreat, and recovery before losses](#sc-i11-implement-exposure-encounters-retreat-and-recovery-before-losses) | M5 | SC-I05-SC-I10 | Target 01.12.00 |
+| [SC-I12. Add bounded escorts and relay supply/control](#sc-i12-add-bounded-escorts-and-relay-supplycontrol) | M5 | SC-I09, SC-I11 | Target 01.13.00 |
+| [SC-I13. Replace soft wipe with an audited season transition](#sc-i13-replace-soft-wipe-with-an-audited-season-transition) | M6 | SC-I05, SC-I06, SC-I12 | Target 01.14.00 |
+| [SC-I14. Run the complete multiplayer pilot and tune from evidence](#sc-i14-run-the-complete-multiplayer-pilot-and-tune-from-evidence) | M6 | M5 for a noncompetitive pilot, SC-I13 for the scored trial | Target 01.15.00 |
 | [SC-I15. Expand only after the complete pilot supports it](#sc-i15-expand-only-after-the-complete-pilot-supports-it) | M7 | SC-I13, SC-I14 | Planned |
 
 ## 1. PRODUCT DIRECTION
@@ -629,7 +634,8 @@ not establish that any application check has already passed.
 1. Version increment
    Use the three-field project format and the actual application baseline.
    Align release artifacts and tags with the tested commit. Avoid untraceable
-   builds. Keep documentation and application versions distinguishable.
+   builds. Use the application version for the game, public site and roadmap.
+   Check the public guide and roadmap against the same release before tagging.
 
 2. Changelog
    Record what changed, why, and whether it is breaking, additive, or a fix.
@@ -707,6 +713,14 @@ not establish that any application check has already passed.
     available. A proposed commit message is not evidence of a commit.
 
 ## 11. CHANGELOG AND RELEASE NOTES
+
+### 01.10.01 | 2026-12-12 | One release number
+
+The public site and roadmap now follow the application version so players can
+match instructions to their game. This patch leaves the first trade introduced
+in 01.10.00 ([#56](https://github.com/paulkakell/sovereign-conquest/pull/56),
+`0d78898`) unchanged. Section 16 records the revised feature targets.
+Older entries retain their original document numbers for reference.
 
 ### 00.02.01 | 2026-09-27 | Repository integration and traceability correction
 
@@ -861,7 +875,9 @@ Future application releases require the migration and rollback plan in Sections
 
 ## 13. COPYABLE COMMIT NOTES
 
-Current repository integration commit notes (00.02.01):
+[01.10.01 release and commit notes](RELEASE_NOTES_01.10.01.md#commit-notes)
+
+### Historical repository integration (00.02.01)
 
 ```text
 docs(roadmap): integrate evaluated implementation plan 00.02.01
@@ -1176,9 +1192,12 @@ Only released tags identify installable versions.
 | M2 | Included in 01.09.00 | Command receipts, accounting, recurring work and turn rules |
 | M3 | 01.09.00 | Player interface, intelligence, hulls, corporation permissions and planet transfer |
 | M3 follow-up | 01.10.00 | First-trade walkthrough, port explanations and player guides |
-| M4 | To be scheduled | Freight contracts, escrow, onboarding and return goals |
-| M5 | 01.11.00 and 01.12.00 proposed | Protected encounters, escorts, regional supply and relay control |
-| M6 | 01.13.00 and 01.14.00 proposed | Competitive settlements, archives, multiplayer pilot and balancing |
+| M3 patch | 01.10.01 | Shared release number for the game, public site and roadmap |
+| M4 | 01.11.00 target | Freight contracts, escrow, first expedition and return briefing |
+| M5 | 01.12.00 target | Protected encounters, retreat and recovery |
+| M5 | 01.13.00 target | Escorts, regional supply and relay control |
+| M6 | 01.14.00 target | Competitive seasons, settlement and archives |
+| M6 | 01.15.00 target | Multiplayer pilot and economic balancing |
 | M7 | Pending pilot results | New supply mechanics and expansion |
 
 ### M1. CORRECTNESS AND ACCOUNT SAFETY
@@ -1369,11 +1388,18 @@ two understandable route choices, an affordable capability upgrade, and a next
 goal. Resume progress across logins. Briefing returns relevant changes after a
 stable event cursor, current commitments and suggested next actions. Preserve
 both a five-minute contribution and a twenty-minute expedition.
-Acceptance: a new player completes delivery, understands profit/cost, chooses an
-upgrade and returns to the next goal without coaching; repeated tutorial claims
-do not duplicate rewards; no profitable starter-account resource transfer loop;
-quiet-world jobs remain useful but bounded. Browser tests cover refresh, expired
-job, insufficient cargo/turns, and unread/relevant-event behavior.
+
+**First expedition playtest.** Within 20 minutes and without outside coaching,
+a new player must register, complete a profitable delivery, buy a ship upgrade
+and choose a specific next objective. For example, a pilot who expands the cargo
+hold might choose a second run to a port with unmet demand. Time each step from the
+start of registration. Ask the player to explain the profit and check that
+their goal is still visible after signing back in.
+
+Verify that repeated tutorial claims cannot duplicate rewards, starter accounts
+cannot generate profit by transferring resources and quiet-world jobs stay
+useful within their budgets. Browser tests cover refresh, expired jobs,
+insufficient cargo or turns, and unread events relevant to the player.
 
 ### M5. PROTECTED CONFLICT, ESCORTS, AND ONE RELAY CONTEST
 
@@ -1683,23 +1709,24 @@ builder, CI toolchain and scanner expectations consistently. Re-run module
 verification, unit/integration/race/vet/scanners, clean image builds and the
 expanded database smoke suite. Treat scan results as time-bound evidence.
 
-For every implemented milestone, update VERSION, config.Version, README release
-references, UI fallbacks, smoke-test expected version, image metadata and release
-documentation wherever the old literal remains. Use a repository-wide version
-reference search, then run version/build contracts. Preserve historical versioned
-documents; do not rewrite old release history into the new version.
+For every release, use VERSION as the source for the application and public site.
+Check configuration, README references, UI fallbacks, smoke tests, image metadata,
+player instructions and both roadmaps against that version. Run the version and
+build checks. Preserve historical release documents and tags.
 
 Record actual implementation commit hashes and PR IDs beside SC-I01-SC-I15 as
-they are delivered. The only application commit evaluated in this revision is
-03625c68a141f649aa87480b13d61527febceff1. No new application tag or hash is claimed.
+they are delivered. The original assessment evaluated application commit
+03625c68a141f649aa87480b13d61527febceff1.
 
 ## 20. NEXT IMPLEMENTATION CHECKPOINT
 
-Start SC-I09 with one NPC freight contract using the same receipt and accounting
-rules for acceptance, pickup, expiry and delivery. Verify that duplicate or
+Start SC-I09 for 01.11.00 with one NPC freight contract. Use the same receipt
+and accounting rules for acceptance, pickup, expiry and delivery. Verify that duplicate or
 interrupted settlement cannot move goods or pay twice. Then use that contract
-in SC-I10 for a protected first trip and a useful return screen. Keep scored
-seasons disabled until settlement and archive support has passed its tests.
+in SC-I10 for a protected first trip and a useful return screen. Run the
+[20-minute playtest](#sc-i10-deliver-the-first-expedition-and-a-useful-return-screen)
+with new pilots before marking M4 complete. Keep scored seasons disabled until
+settlement and archive support has passed its tests.
 
 Finish M5 before judging the complete discover/trade/cooperate/contest/recover
 experience. Finish M6 before opening a scored production season. Use the pilot

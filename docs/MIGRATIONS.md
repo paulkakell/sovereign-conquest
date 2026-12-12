@@ -1,9 +1,9 @@
-# Database upgrades and season resets through 01.10.00
+# Database upgrades and season resets through 01.10.01
 
-The 01.10.00 pilot guide leaves the database schema unchanged. Version
-01.09.01 changed database packaging only. Installations on either 01.09.00
-or 01.09.01 have no new migration to apply. See the
-[upgrade instructions](CONFIGURATION.md#upgrading-to-011000) and
+The shared version in 01.10.01, the pilot guide in 01.10.00 and the database
+packaging change in 01.09.01 all use the 01.09.00 schema. Installations on
+these versions have no new migration to apply. See the
+[upgrade instructions](CONFIGURATION.md#upgrading-to-011001) and
 [rollback procedure](CONFIGURATION.md#rollback).
 The preflight and migration details below cover earlier schemas.
 
@@ -20,8 +20,8 @@ For a local Compose database, create a custom-format backup using the database s
 ```bash
 set -eu
 umask 077
-docker compose exec -T db sh -c 'export PGHOST=127.0.0.1 PGUSER="$POSTGRES_USER" PGDATABASE="$POSTGRES_DB" PGPASSWORD="$POSTGRES_PASSWORD" && exec pg_dump --no-password -Fc' > sc-before-011000.dump
-pg_restore --dbname=service=sc_upgrade_trial --no-owner --no-acl --exit-on-error --single-transaction sc-before-011000.dump
+docker compose exec -T db sh -c 'export PGHOST=127.0.0.1 PGUSER="$POSTGRES_USER" PGDATABASE="$POSTGRES_DB" PGPASSWORD="$POSTGRES_PASSWORD" && exec pg_dump --no-password -Fc' > sc-before-011001.dump
+pg_restore --dbname=service=sc_upgrade_trial --no-owner --no-acl --exit-on-error --single-transaction sc-before-011001.dump
 ```
 
 Run the new API against the trial database on an isolated network. Do not change a live Compose project's database name for rehearsal. Restrict access to backups because they contain game messages, account records and password hashes.
@@ -97,6 +97,6 @@ WHERE action='season_reset' ORDER BY id DESC LIMIT 1;
 
 ## Recovery
 
-For a return from 01.10.00 to 01.09.01, keep the current database so pilots retain their progress. Follow the [image rollback procedure](CONFIGURATION.md#rollback).
+For a return from 01.10.01 to 01.10.00, keep the current database so pilots retain their progress. Follow the [image rollback procedure](CONFIGURATION.md#rollback).
 
 A failed migration leaves the previous schema and balances intact. If a schema migration committed and the earlier release is required, stop the new workers and restore the tested pre-upgrade backup to a separate database. Restore the previous configuration and pinned image, check the version and game state, then switch traffic. Keep the new database for reconciliation. A backup restore loses later progress unless separately recovered. An image downgrade alone cannot undo title changes, a season reset or new permissions.

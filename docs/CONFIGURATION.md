@@ -1,8 +1,11 @@
 # Sovereign Conquest Configuration
 
-This guide describes the configuration contract for version 01.10.00.
+This guide describes the configuration contract for version 01.10.01.
 
-For the independent public website, use [website configuration and host routing](PUBLIC_SITE.md). The settings below apply to the game portal. Reserve the apex hostname for the public website and keep the API under the portal hostname.
+The portal and [public website](PUBLIC_SITE.md) share a release number and run
+in separate Compose projects. The settings below apply to the game portal.
+Reserve the apex hostname for the public website and keep the API under the
+portal hostname.
 
 Web files must remain beneath `WEB_ROOT`. Version 01.06.11 rejects escaping or
 absolute symlinks, including indexes and SPA fallback pages. Safe relative links
@@ -22,14 +25,19 @@ with an external TLS database for production.
 
 ## Image tags
 
+One Git tag, `v01.10.01`, identifies the game, bundled database and public
+website. In `ghcr.io/paulkakell/sovereign-conquest`, use `01.10.01` for the
+game, `db-01.10.01` for PostgreSQL and `site-01.10.01` for the website.
+The prefixes select images. All three use the number in [VERSION](../VERSION).
+
 | Game tag | Database tag | Purpose |
 |---|---|---|
-| `01.10.00` | `db-01.10.00` | Matching release images |
+| `01.10.01` | `db-01.10.01` | Matching release images |
 | `main` | `db-main` | Moving images for the default branch |
 | `sha-<first-12-commit-characters>` | `db-sha-<first-12-commit-characters>` | Initial images for that release commit |
 
-The publisher waits for CI, Build Validation and Database Startup on the
-current main commit. The API tests cover a protected spawn and a successful
+The game publisher waits for CI, Build Validation, Database Startup and
+Public site on the current main commit for a numbered release. The API tests cover a protected spawn and a successful
 SCAN with the expected change in turns and XP. Database tests exercise
 the bundled image with fresh and existing data.
 
@@ -37,8 +45,10 @@ The publisher checks each candidate against its registry manifest, promotes
 it by digest, verifies its aliases and attests provenance. Candidate tags
 append `-<run-id>-<attempt>` to the corresponding commit tag. Scheduled
 refreshes update the moving tags. Retries preserve numbered and commit tags.
-Verify all four workflows and the previous Git tag `v01.09.01` before
-publishing the game release as `v01.10.00`.
+Before finalizing the release, the release script checks the game, database
+and public site tests and published images for the same commit. Verify
+the previous Git tag `v01.10.00` and retain the previous website image
+`site-01.01.00` for rollback.
 
 Scans include unfixed findings. The [image policy](../scripts/container-security-check.py)
 rejects high and critical vulnerabilities and every CVE listed in the
@@ -48,8 +58,8 @@ rejects high and critical vulnerabilities and every CVE listed in the
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `SC_IMAGE` | `ghcr.io/paulkakell/sovereign-conquest:01.10.00` | Combined API and web image |
-| `SC_DB_IMAGE` | `ghcr.io/paulkakell/sovereign-conquest:db-01.10.00` | Bundled PostgreSQL 16 image |
+| `SC_IMAGE` | `ghcr.io/paulkakell/sovereign-conquest:01.10.01` | Combined API and web image |
+| `SC_DB_IMAGE` | `ghcr.io/paulkakell/sovereign-conquest:db-01.10.01` | Bundled PostgreSQL 16 image |
 | `SC_PULL_POLICY` | `always` | Applies to both images. Use `missing` for cached releases or `never` for preloaded images |
 | `WEB_PORT` | `3000` | Browser-facing host port |
 | `API_PORT` | `8080` | Compatibility host port for direct API access |
@@ -70,7 +80,7 @@ WEB_PORT=5000 docker compose --env-file .env -f deploy/docker-compose.bind.yml u
 The tailored profile uses the existing `containers-external` network and
 `/dockershare/containers/conquest/db` for PostgreSQL data. Confirm the source
 directory and project name before updating. Preserve custom names and network
-membership when adapting an existing stack. See [upgrade steps](#upgrading-to-011000).
+membership when adapting an existing stack. See [upgrade steps](#upgrading-to-011001).
 
 The old standalone `web` service no longer exists. Operational commands should target the `api` service.
 
@@ -347,10 +357,10 @@ build. Use narrowly scoped private module patterns where necessary.
 The builder no longer switches to public DNS or disables checksum validation
 during a retry.
 
-## Upgrading to 01.10.00
+## Upgrading to 01.10.01
 
-The pilot guide requires no new environment variables or feature flags.
-The database schema is unchanged from 01.09.01 and 01.09.00. For earlier versions,
+The shared release number requires no new environment variables or feature flags.
+The database schema is unchanged since 01.09.00. For earlier versions,
 review the [ordered migrations](MIGRATIONS.md), including planet title
 normalization and economic opening balances. Rehearse with an isolated restore.
 
@@ -379,25 +389,31 @@ docker compose exec api /app/sovereign-api healthcheck
 ```
 
 Confirm `credentials_verified`, a healthy database and successful `/api/readyz`.
-Check `/api/version`, sign-in, saved game data and scheduled updates before
-adding replicas and reopening access.
+Check `/api/version`, sign-in, saved game data and scheduled updates. In the
+[website project](PUBLIC_SITE.md#update-and-rollback), update any `SITE_IMAGE`
+override to `ghcr.io/paulkakell/sovereign-conquest:site-01.10.01` or its
+verified digest and redeploy. Confirm the guide and roadmap show the same
+version as the portal before adding replicas and reopening access.
 
 ## Rollback
 
-To return from 01.10.00 to 01.09.01, close player access and stop the API
+To return from 01.10.01 to 01.10.00, close player access and stop the API
 workers. Restore the previous image digests or use this release pair in the
 same Compose project. Keep the existing database, credentials and storage.
 
 ```dotenv
-SC_IMAGE=ghcr.io/paulkakell/sovereign-conquest:01.09.01
-SC_DB_IMAGE=ghcr.io/paulkakell/sovereign-conquest:db-01.09.01
+SC_IMAGE=ghcr.io/paulkakell/sovereign-conquest:01.10.00
+SC_DB_IMAGE=ghcr.io/paulkakell/sovereign-conquest:db-01.10.00
 ```
 
-Repeat the [deployment checks](#upgrading-to-011000) with the restored
+Repeat the [portal deployment checks](#upgrading-to-011001) with the restored
 settings. With external PostgreSQL, keep the TLS overlay and revert only
-`SC_IMAGE`. Confirm `/api/version` returns `01.09.01` and check readiness and
+`SC_IMAGE`. Confirm `/api/version` returns `01.10.00` and check readiness and
 saved progress. No database restore is needed for this version change.
-The [website can roll back independently](PUBLIC_SITE.md#update-and-rollback).
+In the [website project](PUBLIC_SITE.md#update-and-rollback), restore
+`SITE_IMAGE=ghcr.io/paulkakell/sovereign-conquest:site-01.01.00` or its
+saved digest. This last separately numbered site lists game 01.10.00
+and site 01.01.00 in its footer. Verify both values and website health.
 
 For 01.09.00, close player access, stop the updated workers and database,
 and keep a copy of the current data. Restore the previous image references,
