@@ -16,12 +16,27 @@ function fixture(){
     getBranch:async({branch})=>{if(!state.refs[branch]) throw Object.assign(new Error(),{status:404});return {data:state.refs[branch]};}
   }}};
   const run=()=>retire({github,core:{warning(){},info(){}},context:{sha,repo:{owner:'paulkakell',repo:'sovereign-conquest'},payload:{workflow_run:trigger}}},
-    (name,expected)=>{assert.equal(state.refs[name].commit.sha,expected); state.removed.push(name);});
+    (name,expected)=>{
+      assert.equal(state.refs[name].commit.sha,expected);
+      if(state.fail===name){
+        if(state.gone) delete state.refs[name];
+        throw new Error('Lease rejected');
+      }
+      state.removed.push(name);
+    });
   return {state,run,trigger};
 }
 test('retire only reviewed tips and merged second parent',async()=>{
   const {run}=fixture();
   assert.deepEqual(await run(),['dependabot/docker/web/nginx-1.29-alpine','roadmap/01.09.00']);
+});
+test('continue after a concurrent deletion only if the branch is gone',async()=>{
+  const {state,run}=fixture();
+  state.fail='dependabot/docker/web/nginx-1.29-alpine';
+  await assert.rejects(run,/Lease rejected/);
+  assert.deepEqual(state.removed,[]);
+  state.gone=true;
+  assert.deepEqual(await run(),['roadmap/01.09.00']);
 });
 test('preserve changed, protected and reused branches',async()=>{
   const {state,run}=fixture();

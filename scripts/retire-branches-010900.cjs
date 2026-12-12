@@ -55,7 +55,13 @@ async function retire({github,context,core}, remove = removeExact) {
     }
     const main=(await repos.getBranch({...repo,branch:'main'})).data;
     if(main.commit.sha!==sha) throw new Error('Main moved after release');
-    await remove(branch,expected);
+    try { await remove(branch,expected); }
+    catch (error) {
+      // Dependabot may retire its own branch between the read and leased push.
+      try { await repos.getBranch({...repo,branch}); }
+      catch (check) { if(check.status===404) continue; throw check; }
+      throw error;
+    }
     removed.push(branch);
     core.info('Retired '+branch+' at '+expected);
   }

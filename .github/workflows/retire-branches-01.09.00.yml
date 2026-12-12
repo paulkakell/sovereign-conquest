@@ -36,5 +36,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         with:
           script: |
+            if (require('node:fs').readFileSync('VERSION', 'utf8').trim() !== '01.09.00') return;
             const retire = require('./scripts/retire-branches-010900.cjs');
             await retire({ github, context, core });
