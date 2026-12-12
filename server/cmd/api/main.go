@@ -40,11 +40,11 @@ func main() {
 	}
 	defer pool.Close()
 
-	if err := schema.PrepareSeasonSchema(ctx, pool); err != nil {
-		log.Fatalf("schema preflight failed: %v", err)
-	}
 	if err := schema.Ensure(ctx, pool); err != nil {
 		log.Fatalf("schema ensure failed: %v", err)
+	}
+	if err := game.ConfigureTurns(ctx, pool, os.Getenv("BASE_TURNS")); err != nil {
+		log.Fatalf("turn policy initialization failed: %v", err)
 	}
 	if err := game.EnsureUniverse(ctx, pool, game.UniverseConfig{Seed: cfg.UniverseSeed, Sectors: cfg.UniverseSectors}); err != nil {
 		log.Fatalf("universe initialization failed: %v", err)
@@ -53,7 +53,7 @@ func main() {
 		log.Fatalf("protectorate initialization failed: %v", err)
 	}
 	if result, err := game.EnsureInitialAdmin(ctx, pool, cfg.InitialAdminUser, cfg.InitialAdminPass); err != nil {
-		log.Printf("administrator initialization failed: %v", err)
+		log.Fatalf("administrator initialization failed: %v", err)
 	} else if result.Created || result.Promoted {
 		log.Printf("administrator account initialized: username=%s", result.Username)
 	}

@@ -2,16 +2,19 @@ package api
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -67,6 +70,9 @@ func (s *Server) Router() http.Handler {
 	r.Group(func(protected chi.Router) {
 		protected.Use(s.authMiddleware)
 		protected.Get("/api/state", s.handleState)
+		protected.Get("/api/map", s.handlePlayerMap)
+		protected.Post("/api/preview", s.handlePreview)
+		protected.With(s.adminMiddleware).Get("/api/admin/jobs", s.handleJobs)
 		protected.Post("/api/command", s.handleCommand)
 		protected.Post("/api/change_password", s.handleChangePassword)
 		// Direct messages / bug reporting
@@ -195,35 +201,12 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	now := time.Now().UTC()
-
 	tx, err := s.Pool.Begin(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "db error")
 		return
 	}
 	defer func() { _ = tx.Rollback(r.Context()) }()
-
-	// Pick a valid starting sector (do not assume sector 1 exists).
-	var startSector int
-	if err := tx.QueryRow(r.Context(), "SELECT id FROM sectors ORDER BY id LIMIT 1").Scan(&startSector); err != nil {
-		writeError(w, http.StatusInternalServerError, "universe not initialized")
-		return
-	}
-
-	// Ensure there is an active season.
-	var seasonID int
-	err = tx.QueryRow(r.Context(), "SELECT id FROM seasons WHERE active=true ORDER BY id DESC LIMIT 1").Scan(&seasonID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		var next int
-		_ = tx.QueryRow(r.Context(), "SELECT COALESCE(MAX(id),0)+1 FROM seasons").Scan(&next)
-		name := fmt.Sprintf("Season %d", next)
-		err = tx.QueryRow(r.Context(), "INSERT INTO seasons(name, active, started_at) VALUES ($1,true,now()) RETURNING id", name).Scan(&seasonID)
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "db error")
-		return
-	}
 
 	var userID, playerID string
 	userID, err = util.NewID()
@@ -252,25 +235,14 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Player starts in a valid seed sector with basic stats.
-	err = tx.QueryRow(r.Context(), `
-		INSERT INTO players(id, user_id, credits, turns, turns_max, sector_id, cargo_max, last_turn_regen, season_id)
-		VALUES (
-			$1, $2,
-			$3, $4, $5,
-			$6, $7,
-			$8,
-			$9
-		)
-		RETURNING id
-	`, playerID, userID, int64(1000), 100, 100, startSector, 30, now, seasonID).Scan(&playerID)
-	if err != nil {
+	if err := game.CreateStarterPlayer(r.Context(), tx, playerID, userID, false); err != nil {
+		writeError(w, http.StatusInternalServerError, "unable to initialize player")
+		return
+	}
+	if err := game.InsertLog(r.Context(), tx, playerID, "SYSTEM", "Welcome to Sovereign Conquest. Start with SCAN, then MOVE and TRADE."); err != nil {
 		writeError(w, http.StatusInternalServerError, "db error")
 		return
 	}
-
-	_ = game.MarkDiscovered(r.Context(), tx, playerID, startSector)
-	_ = game.InsertLog(r.Context(), tx, playerID, "SYSTEM", "Welcome to Sovereign Conquest. Start with SCAN, then MOVE and TRADE.")
 
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "db error")
@@ -435,16 +407,18 @@ func (s *Server) loadState(ctx context.Context, playerID string) (game.PlayerSta
 		return game.PlayerState{}, game.SectorView{}, nil, err
 	}
 
-	sector, err := game.LoadSectorView(ctx, tx, p.SectorID)
+	sector, err := game.LoadSectorView(ctx, tx, p.SectorID, playerID)
 	if err != nil {
 		return game.PlayerState{}, game.SectorView{}, nil, err
 	}
 
+	logs, err := game.LoadRecentLogs(ctx, tx, playerID, 20)
+	if err != nil {
+		return game.PlayerState{}, game.SectorView{}, nil, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return game.PlayerState{}, game.SectorView{}, nil, err
 	}
-
-	logs, _ := game.LoadRecentLogs(ctx, s.Pool, playerID, 20)
 	return p.ToState(), sector, logs, nil
 }
 
@@ -456,16 +430,31 @@ func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var cmd game.CommandRequest
-	if err := json.NewDecoder(r.Body).Decode(&cmd); err != nil {
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&cmd); err != nil || decoder.Decode(new(any)) != io.EOF {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 
-	resp, err := game.ExecuteCommand(r.Context(), s.Pool, pid, cmd, s.Cfg.TurnRegenSeconds)
+	uid, haveUser := userIDFrom(r.Context())
+	session, haveSession := r.Context().Value(ctxSession).(auth.Session)
+	if !haveUser || !haveSession {
+		writeError(w, http.StatusUnauthorized, "missing account context")
+		return
+	}
+	resp, err := game.ExecuteSessionCommand(r.Context(), s.Pool, pid, uid, session.Version, cmd, s.Cfg.TurnRegenSeconds)
 	if err != nil {
 		var ce game.CommandError
 		if errors.As(err, &ce) {
-			writeJSON(w, http.StatusBadRequest, resp)
+			status := http.StatusBadRequest
+			switch resp.Error {
+			case "SESSION_REVOKED":
+				status = http.StatusUnauthorized
+			case "REQUEST_ID_CONFLICT", "RECEIPT_ACCESS_CHANGED", "SEASON_CHANGED", "STALE_QUOTE":
+				status = http.StatusConflict
+			}
+			writeJSON(w, status, resp)
 			return
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -1123,9 +1112,50 @@ func sanitizeFilename(name string) string {
 	return name
 }
 
-type softWipeRequest struct {
-	SeasonName string `json:"season_name"`
-	ResetCorps bool   `json:"reset_corps"`
+// decodeReset accepts exactly one object. Reject unknown, duplicate or null
+// fields instead of interpreting malformed input as a default season reset.
+func decodeReset(r io.Reader) (game.SoftWipeRequest, bool) {
+	var req game.SoftWipeRequest
+	dec := json.NewDecoder(r)
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return req, false
+	}
+	seen := make(map[string]bool)
+	for dec.More() {
+		tok, err := dec.Token()
+		key, ok := tok.(string)
+		if err != nil || !ok || seen[key] {
+			return req, false
+		}
+		seen[key] = true
+		value, err := dec.Token()
+		if err != nil {
+			return req, false
+		}
+		switch key {
+		case "season_name":
+			name, ok := value.(string)
+			if !ok || len(name) > 80 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+				return req, false
+			}
+			req.SeasonName = strings.TrimSpace(name)
+		case "reset_corps":
+			reset, ok := value.(bool)
+			if !ok {
+				return req, false
+			}
+			req.ResetCorps = reset
+		default:
+			return req, false
+		}
+	}
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
+		return req, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return req, false
+	}
+	return req, true
 }
 
 func (s *Server) handleAdminSoftWipe(w http.ResponseWriter, r *http.Request) {
@@ -1134,28 +1164,38 @@ func (s *Server) handleAdminSoftWipe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secret := r.Header.Get("X-Admin-Secret")
-	if secret == "" || secret != s.Cfg.AdminSecret {
+	if subtle.ConstantTimeCompare([]byte(secret), []byte(s.Cfg.AdminSecret)) != 1 {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-
-	var req softWipeRequest
-	_ = json.NewDecoder(r.Body).Decode(&req)
-
+	if mode := strings.TrimSpace(os.Getenv("SEASON_MODE")); mode != "" && !strings.EqualFold(mode, "casual") {
+		writeError(w, http.StatusForbidden, "soft wipe is available only for casual seasons")
+		return
+	}
 	ctx := r.Context()
-	res, err := game.SoftWipe(ctx, s.Pool, game.SoftWipeRequest{
-		SeasonName: strings.TrimSpace(req.SeasonName),
-		ResetCorps: req.ResetCorps,
-	})
+	session, ok := ctx.Value(ctxSession).(auth.Session)
+	uid, authenticated := userIDFrom(ctx)
+	if !authenticated || !ok || !session.IsAdmin || session.MustChangePassword {
+		writeError(w, http.StatusForbidden, "administrator access required")
+		return
+	}
+	req, ok := decodeReset(http.MaxBytesReader(w, r.Body, 4096))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "supply one JSON object with an optional season_name (up to 80 bytes) and reset_corps boolean")
+		return
+	}
+	req.ActorUserID = uid
+	req.SessionVersion = session.Version
+	res, err := game.SoftWipe(ctx, s.Pool, req)
+	if errors.Is(err, game.ErrResetForbidden) {
+		writeError(w, http.StatusForbidden, "administrator access required")
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "db error")
 		return
 	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":     true,
-		"result": res,
-	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
