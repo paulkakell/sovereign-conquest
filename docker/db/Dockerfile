@@ -8,7 +8,7 @@ RUN set -eu; \
     cp "$(go env GOMODCACHE)/$module/LICENSE" /out/LICENSE; \
     /out/gosu --version
 
-FROM postgres:16-alpine
+FROM postgres:19-alpine
 COPY --from=build /out/gosu /usr/local/bin/gosu
 COPY --from=build /out/LICENSE /usr/local/share/licenses/gosu/LICENSE
 
